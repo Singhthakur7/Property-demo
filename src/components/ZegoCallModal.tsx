@@ -244,21 +244,21 @@ export const ZegoCallOverlay: React.FC<ZegoCallOverlayProps> = ({
             )}
           </div>
 
-          {/* Setup Notice Box when VITE_ZEGO_APP_ID / VITE_ZEGO_SERVER_SECRET are missing */}
+          {/* Setup Notice Box when VITE_ZEGO_SERVER_SECRET is empty */}
           <div className="w-full rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 text-left space-y-2">
             <div className="flex items-center gap-2 text-amber-300 text-xs font-extrabold">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>ZegoCloud Setup Notice (Local Preview Mode)</span>
+              <span>ZegoCloud ServerSecret Required for WebRTC Stream</span>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               {zegoError
                 ? `ZegoCloud notice: ${zegoError}`
-                : 'Real-time Firebase ringing & call logs are active! To enable live WebRTC audio/video streams via ZegoCloud UIKit, add your keys to your .env file:'}
+                : 'Real-time Firebase Firestore ringing (property_incoming_calls) & call logs are active! ZegoCloud AppID (761605861) is connected — paste your 32-character ZegoCloud ServerSecret in .env or Vercel Environment Variables to start live WebRTC audio/video:'}
             </p>
             <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 font-mono text-[11px] text-emerald-300 space-y-0.5">
-              <div>VITE_ZEGO_APP_ID=&quot;YOUR_ZEGOCLOUD_APP_ID&quot;</div>
+              <div>VITE_ZEGO_APP_ID=&quot;761605861&quot;</div>
               <div>
-                VITE_ZEGO_SERVER_SECRET=&quot;YOUR_ZEGOCLOUD_SERVER_SECRET&quot;
+                VITE_ZEGO_SERVER_SECRET=&quot;PASTE_32_CHAR_ZEGO_SERVER_SECRET&quot;
               </div>
             </div>
           </div>

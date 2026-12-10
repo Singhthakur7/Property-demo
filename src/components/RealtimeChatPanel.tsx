@@ -341,10 +341,10 @@ export const RealtimeChatPanel: React.FC<RealtimeChatPanelProps> = ({
               <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span className="truncate">
                 {!isFirebaseRtdbConfigured && !isZegoCloudConfigured
-                  ? 'Firebase RTDB & ZegoCloud keys not in .env (Local Sync Active)'
+                  ? 'Firebase & ZegoCloud ServerSecret notice'
                   : !isFirebaseRtdbConfigured
-                  ? 'Firebase RTDB keys not in .env (Local Sync Active)'
-                  : 'ZegoCloud keys not in .env (Call Preview Mode Active)'}
+                  ? 'Firebase Firestore keys not in .env (Local Sync Active)'
+                  : 'ZegoCloud AppID 761605861 Ready (Add VITE_ZEGO_SERVER_SECRET for WebRTC)'}
               </span>
             </span>
             {showSetupNotice ? (
@@ -357,14 +357,11 @@ export const RealtimeChatPanel: React.FC<RealtimeChatPanelProps> = ({
           {showSetupNotice && (
             <div className="mt-2 pt-2 border-t border-amber-500/20 text-[11px] space-y-1 leading-relaxed">
               <p>
-                Chat &amp; Call signaling works locally right now across tabs. For live cloud sync &amp; WebRTC calls, add these keys in your <code className="font-mono font-bold">.env</code>:
+                Firebase Cloud Firestore (<code className="font-mono font-bold">property_chats</code> &amp; <code className="font-mono font-bold">property_incoming_calls</code>) is connected! To enable live WebRTC audio/video streaming, paste your 32-character ZegoCloud ServerSecret in <code className="font-mono font-bold">.env</code> / Vercel settings:
               </p>
               <div className="p-2 rounded-lg bg-black/80 text-emerald-300 font-mono text-[10px] space-y-0.5 overflow-x-auto">
-                <div>VITE_FIREBASE_API_KEY=&quot;...&quot;</div>
-                <div>VITE_FIREBASE_DATABASE_URL=&quot;https://YOUR-DB.firebaseio.com&quot;</div>
-                <div>VITE_FIREBASE_PROJECT_ID=&quot;...&quot;</div>
-                <div>VITE_ZEGO_APP_ID=&quot;123456789&quot;</div>
-                <div>VITE_ZEGO_SERVER_SECRET=&quot;...&quot;</div>
+                <div>VITE_ZEGO_APP_ID=&quot;761605861&quot;</div>
+                <div>VITE_ZEGO_SERVER_SECRET=&quot;PASTE_32_CHAR_ZEGO_SERVER_SECRET&quot;</div>
               </div>
             </div>
           )}

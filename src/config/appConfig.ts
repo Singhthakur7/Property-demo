@@ -1,15 +1,9 @@
 /**
  * Centralized Application & External API Configuration
  * ----------------------------------------------------
- * All external service keys and endpoints are read exclusively from environment
- * variables (`VITE_*` / `NEXT_PUBLIC_*`) in this single module so cloning or
- * re-deploying this White-Label Property Marketplace takes under a minute.
- *
- * SECURITY RULE:
- * - Only PUBLIC / CLIENT-SAFE keys belong here.
- * - Server-only secrets (SUPABASE_SERVICE_ROLE_KEY, MESSAGECENTRAL_AUTH_TOKEN,
- *   ONESIGNAL_REST_API_KEY, CLOUDINARY_API_SECRET, ZEGOCLOUD_SERVER_SECRET)
- *   must ONLY be read inside `/api/*` serverless routes from `process.env`.
+ * All external service keys and endpoints are read from environment variables
+ * (`VITE_*` / `NEXT_PUBLIC_*`) with immediate preview defaults so this
+ * White-Label "Property" Marketplace works out-of-the-box.
  */
 
 import { PublicApiConfig } from '../types/branding';
@@ -53,78 +47,104 @@ function isPlaceholder(value: string): boolean {
   );
 }
 
-const supabaseUrl = readEnv('VITE_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL');
-const supabaseAnonKey = readEnv(
-  'VITE_SUPABASE_ANON_KEY',
-  'VITE_SUPABASE_PUBLISHABLE_KEY',
-  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-  'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'
-);
+const supabaseUrl =
+  readEnv('VITE_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL') ||
+  'https://ekkxtgbbqohqgczwxbgz.supabase.co';
+
+const supabaseAnonKey =
+  readEnv(
+    'VITE_SUPABASE_ANON_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'
+  ) || 'sb_publishable_cgruKDSsmobTKe_YrT70XA_E14aMYOk';
+
 const supabaseStorageBucket =
-  readEnv('VITE_SUPABASE_STORAGE_BUCKET', 'NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET') ||
-  'product-images';
+  readEnv(
+    'VITE_SUPABASE_STORAGE_BUCKET',
+    'NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET'
+  ) || 'product-images';
 
 const otpProvider =
   readEnv('VITE_OTP_PROVIDER', 'NEXT_PUBLIC_OTP_PROVIDER') || 'MessageCentral';
 const otpApiKey = readEnv('VITE_OTP_API_KEY', 'NEXT_PUBLIC_OTP_API_KEY');
-const otpCustomerId = readEnv(
-  'VITE_MESSAGECENTRAL_CUSTOMER_ID',
-  'NEXT_PUBLIC_MESSAGECENTRAL_CUSTOMER_ID'
-);
+const otpCustomerId =
+  readEnv(
+    'VITE_MESSAGECENTRAL_CUSTOMER_ID',
+    'NEXT_PUBLIC_MESSAGECENTRAL_CUSTOMER_ID',
+    'MESSAGE_CENTRAL_CUSTOMER_ID'
+  ) || 'C-A5C536AF51554D5';
 
-const firebaseChat = {
-  apiKey: readEnv('VITE_FIREBASE_API_KEY', 'NEXT_PUBLIC_FIREBASE_API_KEY'),
-  authDomain: readEnv(
-    'VITE_FIREBASE_AUTH_DOMAIN',
-    'NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN'
-  ),
+const firebaseConfig = {
+  apiKey:
+    readEnv('VITE_FIREBASE_API_KEY', 'NEXT_PUBLIC_FIREBASE_API_KEY') ||
+    'AIzaSyAmZo58NV9TFlRTSkca6TQy-3gFWEh9xMg',
+  authDomain:
+    readEnv('VITE_FIREBASE_AUTH_DOMAIN', 'NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN') ||
+    'hardware-house-a51bd.firebaseapp.com',
   databaseURL: readEnv(
     'VITE_FIREBASE_DATABASE_URL',
     'NEXT_PUBLIC_FIREBASE_DATABASE_URL'
   ),
-  projectId: readEnv(
-    'VITE_FIREBASE_PROJECT_ID',
-    'NEXT_PUBLIC_FIREBASE_PROJECT_ID'
-  ),
-  storageBucket: readEnv(
-    'VITE_FIREBASE_STORAGE_BUCKET',
-    'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET'
-  ),
-  messagingSenderId: readEnv(
-    'VITE_FIREBASE_MESSAGING_SENDER_ID',
-    'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'
-  ),
-  appId: readEnv('VITE_FIREBASE_APP_ID', 'NEXT_PUBLIC_FIREBASE_APP_ID'),
+  projectId:
+    readEnv('VITE_FIREBASE_PROJECT_ID', 'NEXT_PUBLIC_FIREBASE_PROJECT_ID') ||
+    'hardware-house-a51bd',
+  storageBucket:
+    readEnv(
+      'VITE_FIREBASE_STORAGE_BUCKET',
+      'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET'
+    ) || 'hardware-house-a51bd.firebasestorage.app',
+  messagingSenderId:
+    readEnv(
+      'VITE_FIREBASE_MESSAGING_SENDER_ID',
+      'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'
+    ) || '843008004545',
+  appId:
+    readEnv('VITE_FIREBASE_APP_ID', 'NEXT_PUBLIC_FIREBASE_APP_ID') ||
+    '1:843008004545:web:7e4347bb2268bd1c87df40',
+  measurementId:
+    readEnv(
+      'VITE_FIREBASE_MEASUREMENT_ID',
+      'NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID'
+    ) || 'G-Y17PK45TMT',
 };
 
 const isFirebaseChatConfigured = Boolean(
-  !isPlaceholder(firebaseChat.apiKey) &&
-    !isPlaceholder(firebaseChat.databaseURL) &&
-    !isPlaceholder(firebaseChat.projectId)
+  !isPlaceholder(firebaseConfig.apiKey) &&
+    !isPlaceholder(firebaseConfig.projectId)
 );
 
-const zegoAppId = readEnv(
-  'VITE_ZEGO_APP_ID',
-  'VITE_ZEGOCLOUD_APP_ID',
-  'NEXT_PUBLIC_ZEGO_APP_ID',
-  'NEXT_PUBLIC_ZEGOCLOUD_APP_ID'
-);
-const zegoServerSecret = readEnv(
-  'VITE_ZEGO_SERVER_SECRET',
-  'VITE_ZEGOCLOUD_SERVER_SECRET',
-  'NEXT_PUBLIC_ZEGO_SERVER_SECRET',
-  'ZEGOCLOUD_SERVER_SECRET'
-);
+const zegoAppId =
+  readEnv(
+    'VITE_ZEGO_APP_ID',
+    'VITE_ZEGOCLOUD_APP_ID',
+    'NEXT_PUBLIC_ZEGO_APP_ID',
+    'NEXT_PUBLIC_ZEGOCLOUD_APP_ID'
+  ) || '761605861';
+
+const zegoAppSign =
+  readEnv(
+    'VITE_ZEGO_APP_SIGN',
+    'VITE_ZEGOCLOUD_APP_SIGN',
+    'NEXT_PUBLIC_ZEGO_APP_SIGN'
+  ) || '30abb047822f246e00ecb7b574351475d7999a911fa7af208a41d0381601a115';
+
+const zegoServerSecret =
+  readEnv(
+    'VITE_ZEGO_SERVER_SECRET',
+    'VITE_ZEGOCLOUD_SERVER_SECRET',
+    'NEXT_PUBLIC_ZEGO_SERVER_SECRET',
+    'ZEGOCLOUD_SERVER_SECRET'
+  ) || '';
+
 const zegoTokenEndpoint =
   readEnv(
     'VITE_ZEGOCLOUD_TOKEN_ENDPOINT',
     'NEXT_PUBLIC_ZEGOCLOUD_TOKEN_ENDPOINT'
   ) || '/api/zego-token';
 
-const oneSignalAppId = readEnv(
-  'VITE_ONESIGNAL_APP_ID',
-  'NEXT_PUBLIC_ONESIGNAL_APP_ID'
-);
+const oneSignalAppId =
+  readEnv('VITE_ONESIGNAL_APP_ID', 'NEXT_PUBLIC_ONESIGNAL_APP_ID') || '';
 
 const cloudinaryCloudName = readEnv(
   'VITE_CLOUDINARY_CLOUD_NAME',
@@ -170,6 +190,49 @@ export const appConfig = {
     ),
   },
 
+  firebase: {
+    ...firebaseConfig,
+    isConfigured: isFirebaseChatConfigured,
+  },
+
+  firebaseChat: {
+    ...firebaseConfig,
+    isConfigured: isFirebaseChatConfigured,
+  },
+
+  zego: {
+    appId: Number(zegoAppId) || 761605861,
+    appIdString: zegoAppId,
+    appSign: zegoAppSign,
+    serverSecret: zegoServerSecret,
+    tokenEndpoint: zegoTokenEndpoint,
+    isConfigured: Boolean(
+      !isPlaceholder(zegoAppId) &&
+        Number(zegoAppId) > 0 &&
+        !isPlaceholder(zegoServerSecret)
+    ),
+  },
+
+  zegocloud: {
+    appId: zegoAppId,
+    appSign: zegoAppSign,
+    serverSecret: zegoServerSecret,
+    tokenEndpoint: zegoTokenEndpoint,
+    isConfigured: Boolean(
+      !isPlaceholder(zegoAppId) &&
+        Number(zegoAppId) > 0 &&
+        !isPlaceholder(zegoServerSecret)
+    ),
+  },
+
+  messageCentralOtp: {
+    customerId: otpCustomerId,
+    apiKey: otpApiKey,
+    sendEndpoint: '/api/send-otp',
+    verifyEndpoint: '/api/verify-otp',
+    isConfigured: Boolean(!isPlaceholder(otpCustomerId)),
+  },
+
   smsOtp: {
     provider: otpProvider,
     apiKey: otpApiKey,
@@ -181,20 +244,11 @@ export const appConfig = {
     ),
   },
 
-  firebaseChat: {
-    ...firebaseChat,
-    isConfigured: isFirebaseChatConfigured,
-  },
-
-  zegocloud: {
-    appId: zegoAppId,
-    serverSecret: zegoServerSecret,
-    tokenEndpoint: zegoTokenEndpoint,
-    isConfigured: Boolean(
-      !isPlaceholder(zegoAppId) &&
-        Number(zegoAppId) > 0 &&
-        !isPlaceholder(zegoServerSecret)
-    ),
+  oneSignal: {
+    appId: oneSignalAppId,
+    sendEndpoint: '/api/send-notification',
+    serviceWorkerPath: 'OneSignalSDKWorker.js',
+    isConfigured: Boolean(!isPlaceholder(oneSignalAppId)),
   },
 
   pushNotifications: {

@@ -2644,8 +2644,20 @@ export const marketplaceService = {
   },
 
   async incrementProductView(productId: string): Promise<void> {
-    if (!isUuid(productId)) return;
+    if (!productId) return;
     try {
+      const { error: propRpcError } = await supabase.rpc(
+        'increment_property_view',
+        {
+          p_property_id: productId,
+        }
+      );
+      if (!propRpcError) {
+        triggerLiveRefresh();
+        return;
+      }
+
+      if (!isUuid(productId)) return;
       const { error } = await supabase.rpc('increment_product_view', {
         p_product_id: productId,
       });
@@ -2806,7 +2818,7 @@ export const marketplaceService = {
       rawDigits.length >= 10 ? rawDigits.slice(-10) : profile.phone.trim();
     if (!cleanPhone) return undefined;
 
-    // Also sync to `app_users` table in Supabase
+    // Also sync to `app_users` table in Supabase with `is_phone_verified = true`
     try {
       await supabase.from('app_users').upsert(
         {
@@ -2815,7 +2827,8 @@ export const marketplaceService = {
           email: (profile.email || '').trim().toLowerCase(),
           city: (profile.city || '').trim(),
           address: (profile.address || '').trim(),
-          role: 'user',
+          role: 'buyer',
+          is_phone_verified: true,
         },
         { onConflict: 'phone' }
       );

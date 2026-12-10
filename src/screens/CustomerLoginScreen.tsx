@@ -93,10 +93,15 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
       }
 
       setVerificationId(result.verificationId || '');
-      setOtpInput('');
+      setOtpInput(result.demoOtp || '');
       setStep('otp');
-      setResendTimer(result.timeout && result.timeout > 0 ? Math.min(result.timeout, 60) : 60);
-      const sentMsg = `OTP sent to ${formatIndianPhoneDisplay(cleanPhone)}`;
+      setResendTimer(
+        result.timeout && result.timeout > 0 ? Math.min(result.timeout, 60) : 60
+      );
+      const sentMsg = result.isDemoMode
+        ? result.message ||
+          `Preview OTP Mode: Code ${result.demoOtp || '1234'} pre-filled for ${formatIndianPhoneDisplay(cleanPhone)}`
+        : `OTP sent to ${formatIndianPhoneDisplay(cleanPhone)}`;
       setInfoText(sentMsg);
       onShowToast(sentMsg, 'success');
     } finally {

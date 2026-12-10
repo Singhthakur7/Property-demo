@@ -229,7 +229,26 @@ CREATE TABLE IF NOT EXISTS public.property_inquiries (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 6. 1-CLICK DEMO DATA CLEANUP RPC (`clear_demo_properties()`)
+-- 6. 1-CLICK DEMO DATA CLEANUP RPC (`clear_demo_properties()`) & VIEW COUNTER RPC (`increment_property_view`)
+ALTER TABLE public.app_users
+  ADD COLUMN IF NOT EXISTS is_phone_verified BOOLEAN NOT NULL DEFAULT true;
+
+ALTER TABLE public.properties
+  ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0;
+
+CREATE OR REPLACE FUNCTION public.increment_property_view(p_property_id TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  UPDATE public.properties
+  SET views_count = COALESCE(views_count, 0) + 1,
+      updated_at = NOW()
+  WHERE id = p_property_id;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.clear_demo_properties()
 RETURNS INTEGER
 LANGUAGE plpgsql
