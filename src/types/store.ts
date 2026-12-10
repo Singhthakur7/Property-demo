@@ -498,11 +498,15 @@ export interface UserProfile {
 export interface CustomerAuthSession {
   id?: string;
   phone: string;
+  full_name?: string;
   name: string;
   email: string;
+  role?: string;
+  is_phone_verified?: boolean;
+  city?: string;
+  avatar_url?: string;
   shop_name?: string;
   address?: string;
-  city?: string;
   pincode?: string;
   verifiedAt: string;
 }

@@ -118,18 +118,30 @@ ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.app_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   phone TEXT UNIQUE NOT NULL,
+  full_name TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   city TEXT NOT NULL DEFAULT '',
   address TEXT NOT NULL DEFAULT '',
   pincode TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'buyer' CHECK (role IN ('buyer', 'owner', 'agent', 'admin')),
   onesignal_player_id TEXT NOT NULL DEFAULT '',
+  is_phone_verified BOOLEAN NOT NULL DEFAULT true,
   is_verified BOOLEAN NOT NULL DEFAULT true,
+  is_blocked BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.app_users
+  ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.app_users
+  ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.app_users
+  ADD COLUMN IF NOT EXISTS is_phone_verified BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.app_users
+  ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE public.app_users
   ADD COLUMN IF NOT EXISTS onesignal_player_id TEXT NOT NULL DEFAULT '';
 

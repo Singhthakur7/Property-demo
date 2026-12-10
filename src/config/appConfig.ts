@@ -277,7 +277,7 @@ export const appConfig = {
     courierCache: 'property_courier_partners_v1',
     superAdminSession: 'property_super_admin_session_v1',
     vendorAdminSession: 'property_agent_admin_session_v1',
-    customerAuthSession: 'property_buyer_auth_session_v1',
+    customerAuthSession: 'property_auth_session',
   },
 } as const;
 

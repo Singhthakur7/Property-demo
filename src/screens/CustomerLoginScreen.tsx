@@ -136,24 +136,27 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
         return;
       }
 
-      // Returning customer with complete Name & valid Email -> Instant Login!
-      const custName = (result.customer?.name || '').trim();
+      // Returning registered user in Supabase `app_users` -> Instant Login!
+      const custName = (
+        result.customer?.full_name ||
+        result.customer?.name ||
+        ''
+      ).trim();
       const custEmail = (result.customer?.email || '').trim().toLowerCase();
-      if (
-        !result.isNewUser &&
-        result.customer &&
-        custName.length >= 2 &&
-        isValidEmailAddress(custEmail)
-      ) {
+      if (!result.isNewUser && result.customer && custName.length >= 2) {
         const cust = result.customer;
         const session = saveCustomerSession({
           id: cust.id,
           phone: cleanPhone,
+          full_name: custName,
           name: custName,
           email: custEmail,
+          role: cust.role || 'buyer',
+          is_phone_verified: true,
+          city: cust.city || '',
+          avatar_url: cust.avatar_url || '',
           shop_name: cust.shop_name || '',
           address: cust.address || '',
-          city: cust.city || '',
           pincode: cust.pincode || '',
           verifiedAt: new Date().toISOString(),
         });
@@ -162,18 +165,18 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
         return;
       }
 
-      // New user (or missing Name/Email) -> Step 3 (ONLY Full Name & Email ID)
+      // New user (no existing profile name yet) -> Step 3
       setVerifiedCustomer(result.customer || null);
-      setFullName((result.customer?.name || '').trim());
-      setEmailId((result.customer?.email || '').trim());
+      setFullName(custName);
+      setEmailId(custEmail);
       setStep('profile');
-      setInfoText('Mobile number verified! Enter your name and email to continue.');
+      setInfoText('Mobile number verified! Enter your name to continue.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Step 3: Save Name & Email ID -> Complete Login
+  // Step 3: Save Name & optional Email ID -> Complete Login
   const handleCompleteProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorText('');
@@ -186,7 +189,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
       return;
     }
 
-    if (!isValidEmailAddress(trimmedEmail)) {
+    if (trimmedEmail && !isValidEmailAddress(trimmedEmail)) {
       setErrorText('Please enter a valid email address.');
       return;
     }
@@ -468,13 +471,12 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-neutral-800 mb-1.5">
-                    Email ID *
+                    Email ID (Optional)
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="email"
-                      required
                       value={emailId}
                       onChange={(e) => {
                         setEmailId(e.target.value);

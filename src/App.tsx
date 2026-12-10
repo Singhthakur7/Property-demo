@@ -72,6 +72,7 @@ import {
   isCustomerSessionComplete,
   loadCustomerSession,
   normalizeIndianPhone,
+  refreshCustomerSessionFromSupabase,
   updateCustomerSessionFields,
 } from './lib/customerAuth';
 
@@ -127,6 +128,15 @@ function detectPortalFromUrl(): PortalView {
     hash === '#/login' ||
     hash.startsWith('#/login/')
   ) {
+    // Never land on /login if a valid saved session already exists in localStorage or cookie
+    if (isCustomerSessionComplete(loadCustomerSession())) {
+      try {
+        window.history.replaceState({ portal: 'storefront' }, '', '/#/home');
+      } catch {
+        // ignore
+      }
+      return 'storefront';
+    }
     return 'customer-login';
   }
   return 'storefront';
@@ -141,12 +151,14 @@ export default function App() {
     const base = storeService.loadState();
     const savedSession = loadCustomerSession();
     if (!savedSession) return base;
+    const displayName =
+      savedSession.full_name || savedSession.name || base.profile.name;
     return {
       ...base,
       profile: {
         ...base.profile,
         id: savedSession.id || base.profile.id,
-        name: savedSession.name || base.profile.name,
+        name: displayName,
         email: savedSession.email || base.profile.email,
         phone: savedSession.phone || base.profile.phone,
         shopName: savedSession.shop_name || base.profile.shopName,
@@ -158,7 +170,7 @@ export default function App() {
   });
   const [customerSession, setCustomerSession] =
     useState<CustomerAuthSession | null>(() => loadCustomerSession());
-  const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [loginRedirect, setLoginRedirect] = useState<{
     target: 'home' | 'checkout' | 'cart-drawer' | 'orders' | 'profile';
     reason?: string;
@@ -218,6 +230,7 @@ export default function App() {
         store.profile.phone ||
         'buyer_guest',
       userName:
+        customerSession?.full_name ||
         customerSession?.name ||
         store.profile.name ||
         'Verified Buyer',
@@ -226,6 +239,7 @@ export default function App() {
     [
       customerSession?.phone,
       customerSession?.id,
+      customerSession?.full_name,
       customerSession?.name,
       store.profile.phone,
       store.profile.name,
@@ -252,18 +266,20 @@ export default function App() {
     };
   }, [portalView, isCustomerAuthenticated, buyerChatIdentity.userId]);
 
-  // Verify persistent localStorage customer session on mount before unlocking any customer route
+  // Restore persistent session (localStorage + cookie fallback) on mount & silently refresh from Supabase `app_users`
   useEffect(() => {
+    let active = true;
     const verified = loadCustomerSession();
     if (isCustomerSessionComplete(verified) && verified) {
+      const resolvedName = verified.full_name || verified.name;
       setCustomerSession(verified);
       setStore((prev) => ({
         ...prev,
         profile: {
           ...prev.profile,
           id: verified.id || prev.profile.id,
-          name: verified.name,
-          email: verified.email,
+          name: resolvedName,
+          email: verified.email || prev.profile.email || '',
           phone: verified.phone,
           shopName: verified.shop_name || prev.profile.shopName || '',
           address: verified.address || prev.profile.address || '',
@@ -271,10 +287,45 @@ export default function App() {
           pincode: verified.pincode || prev.profile.pincode || '',
         },
       }));
+      setIsAuthChecking(false);
+
+      // Silently refresh user profile from Supabase `app_users` in the background.
+      // Never logs out on network errors; ONLY logs out if explicitly `is_blocked = true`.
+      void refreshCustomerSessionFromSupabase(verified).then(
+        ({ session: freshSession, isBlocked }) => {
+          if (!active) return;
+          if (isBlocked) {
+            setCustomerSession(null);
+            setPortalView('customer-login');
+            return;
+          }
+          if (freshSession && isCustomerSessionComplete(freshSession)) {
+            const freshName = freshSession.full_name || freshSession.name;
+            setCustomerSession(freshSession);
+            setStore((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                id: freshSession.id || prev.profile.id,
+                name: freshName,
+                email: freshSession.email || prev.profile.email || '',
+                phone: freshSession.phone,
+                shopName: freshSession.shop_name || prev.profile.shopName || '',
+                address: freshSession.address || prev.profile.address || '',
+                city: freshSession.city || prev.profile.city || '',
+                pincode: freshSession.pincode || prev.profile.pincode || '',
+              },
+            }));
+          }
+        }
+      );
     } else {
       setCustomerSession(null);
+      setIsAuthChecking(false);
     }
-    setAuthChecked(true);
+    return () => {
+      active = false;
+    };
   }, []);
 
   const {
@@ -290,7 +341,7 @@ export default function App() {
     openAdmin,
     closeAdmin,
   } = useAppNavigation(
-    portalView === 'storefront' && authChecked && isCustomerAuthenticated
+    portalView === 'storefront' && !isAuthChecking && isCustomerAuthenticated
   );
 
   // Keep portalView synced with browser back/forward & hash changes
@@ -308,7 +359,7 @@ export default function App() {
 
   // Automatically unlock /login if user already has a valid verified session
   useEffect(() => {
-    if (authChecked && portalView === 'customer-login' && isCustomerAuthenticated) {
+    if (!isAuthChecking && portalView === 'customer-login' && isCustomerAuthenticated) {
       setPortalView('storefront');
       try {
         window.history.replaceState({ portal: 'storefront' }, '', '/#/home');
@@ -316,7 +367,7 @@ export default function App() {
         // ignore
       }
     }
-  }, [authChecked, portalView, isCustomerAuthenticated]);
+  }, [isAuthChecking, portalView, isCustomerAuthenticated]);
 
   // Subscribe to live store data sync
   useEffect(() => {
@@ -1474,8 +1525,8 @@ export default function App() {
     );
   }
 
-  // ==================== AUTH CHECK LOADING STATE (PREVENTS FLASH OF PROTECTED CONTENT) ====================
-  if (!authChecked) {
+  // ==================== AUTH CHECK LOADING STATE (PREVENTS LOGIN FLASH ON STARTUP) ====================
+  if (isAuthChecking && !isCustomerAuthenticated) {
     return (
       <div className="min-h-[100dvh] w-full bg-neutral-200/80 md:py-4 flex items-center justify-center">
         <div className="app-viewport relative w-full md:max-w-[430px] md:h-[min(860px,calc(100dvh-32px))] md:rounded-[30px] md:shadow-2xl md:border md:border-neutral-300/80 bg-white overflow-hidden flex flex-col items-center justify-center px-6 text-center">
@@ -1494,7 +1545,7 @@ export default function App() {
   // ==================== STRICT FULL-SCREEN CUSTOMER LOGIN GATE ====================
   // Unauthenticated visitors on ANY customer route (/, /categories, /cart, /orders, /search, /product/*, /login)
   // see ONLY the Full-Screen Customer Login Screen — zero Header, zero BottomNav, zero Menus, zero Products.
-  if (!isCustomerAuthenticated || portalView === 'customer-login') {
+  if (!isCustomerAuthenticated) {
     return (
       <>
         <CustomerLoginScreen

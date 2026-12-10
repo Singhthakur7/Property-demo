@@ -33,17 +33,6 @@ interface MessageCentralValidateResponse {
   };
 }
 
-interface CustomerRow {
-  id: string;
-  phone: string;
-  name?: string | null;
-  email?: string | null;
-  shop_name?: string | null;
-  address?: string | null;
-  city?: string | null;
-  pincode?: string | null;
-}
-
 const SUPABASE_URL =
   process.env.VITE_SUPABASE_URL ||
   process.env.NEXT_PUBLIC_SUPABASE_URL ||
@@ -249,49 +238,36 @@ export default async function handler(
     }
   }
 
-  // Upsert verified user into Supabase `app_users` (`is_phone_verified = true`)
-  let existingCustomer: CustomerRow | null = null;
+  // Look up existing user in Supabase `app_users` and update `is_phone_verified = true`
+  let existingCustomer: Record<string, unknown> | null = null;
   if (supabase) {
     try {
       const { data: existingAppUser } = await supabase
         .from('app_users')
         .select('*')
-        .eq('phone', cleanPhone)
+        .in('phone', [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`])
         .limit(1)
         .maybeSingle();
 
       if (existingAppUser) {
-        const row = existingAppUser as CustomerRow;
+        const row = existingAppUser as Record<string, unknown>;
         existingCustomer = row;
         await supabase
           .from('app_users')
           .update({
             is_phone_verified: true,
-            updated_at: new Date().toISOString(),
           })
-          .eq('phone', cleanPhone);
-      } else {
-        const { data: insertedUser } = await supabase
-          .from('app_users')
-          .upsert(
-            {
-              phone: cleanPhone,
-              is_phone_verified: true,
-              role: 'buyer',
-            },
-            { onConflict: 'phone' }
-          )
-          .select('*')
-          .maybeSingle();
-        if (insertedUser) {
-          existingCustomer = insertedUser as CustomerRow;
-        }
+          .eq('id', row.id || '');
       }
     } catch {
       // Fallback to legacy `customers` lookup if `app_users` is still being migrated
     }
 
-    if (!existingCustomer || !existingCustomer.name) {
+    const currentName = String(
+      existingCustomer?.full_name || existingCustomer?.name || ''
+    ).trim();
+
+    if (!existingCustomer || !currentName) {
       try {
         const { data: custRows } = await supabase
           .from('customers')
@@ -300,7 +276,23 @@ export default async function handler(
           .limit(1);
 
         if (Array.isArray(custRows) && custRows.length > 0) {
-          existingCustomer = custRows[0] as CustomerRow;
+          const cust = custRows[0] as Record<string, unknown>;
+          existingCustomer = existingCustomer
+            ? {
+                ...cust,
+                ...existingCustomer,
+                full_name:
+                  existingCustomer.full_name ||
+                  existingCustomer.name ||
+                  cust.full_name ||
+                  cust.name,
+                name:
+                  existingCustomer.name ||
+                  existingCustomer.full_name ||
+                  cust.name ||
+                  cust.full_name,
+              }
+            : cust;
         }
       } catch {
         // ignore
@@ -308,15 +300,23 @@ export default async function handler(
     }
   }
 
-  const hasName = Boolean(existingCustomer?.name?.trim());
-  const hasEmail = Boolean(existingCustomer?.email?.trim());
+  const resolvedName = String(
+    existingCustomer?.full_name || existingCustomer?.name || ''
+  ).trim();
+  const hasName = resolvedName.length >= 2;
 
-  if (existingCustomer && hasName && hasEmail) {
+  if (existingCustomer && hasName) {
     return res.status(200).json({
       success: true,
       isNewUser: false,
       phone: cleanPhone,
-      customer: existingCustomer,
+      customer: {
+        ...existingCustomer,
+        phone: cleanPhone,
+        full_name: resolvedName,
+        name: resolvedName,
+        is_phone_verified: true,
+      },
     });
   }
 

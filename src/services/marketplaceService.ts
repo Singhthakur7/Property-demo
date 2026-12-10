@@ -2820,18 +2820,55 @@ export const marketplaceService = {
 
     // Also sync to `app_users` table in Supabase with `is_phone_verified = true`
     try {
-      await supabase.from('app_users').upsert(
-        {
-          phone: cleanPhone,
-          name: profile.name.trim(),
-          email: (profile.email || '').trim().toLowerCase(),
-          city: (profile.city || '').trim(),
-          address: (profile.address || '').trim(),
-          role: 'buyer',
+      const { data: existingAppUser } = await supabase
+        .from('app_users')
+        .select('*')
+        .in('phone', [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`])
+        .limit(1)
+        .maybeSingle();
+
+      if (existingAppUser) {
+        const row = existingAppUser as Record<string, unknown>;
+        const patch: Record<string, unknown> = {
           is_phone_verified: true,
-        },
-        { onConflict: 'phone' }
-      );
+        };
+        if ('full_name' in row) patch.full_name = profile.name.trim();
+        if ('name' in row) patch.name = profile.name.trim();
+        if (!('full_name' in row) && !('name' in row)) {
+          patch.full_name = profile.name.trim();
+        }
+        if ('city' in row && profile.city) patch.city = profile.city.trim();
+        if ('email' in row && profile.email) {
+          patch.email = profile.email.trim().toLowerCase();
+        }
+        if ('address' in row && profile.address) {
+          patch.address = profile.address.trim();
+        }
+        await supabase.from('app_users').update(patch).eq('id', row.id);
+      } else {
+        const { error: firstErr } = await supabase.from('app_users').upsert(
+          {
+            phone: cleanPhone,
+            full_name: profile.name.trim(),
+            city: (profile.city || '').trim(),
+            role: 'buyer',
+            is_phone_verified: true,
+          },
+          { onConflict: 'phone' }
+        );
+        if (firstErr) {
+          await supabase.from('app_users').upsert(
+            {
+              phone: cleanPhone,
+              name: profile.name.trim(),
+              city: (profile.city || '').trim(),
+              role: 'buyer',
+              is_phone_verified: true,
+            },
+            { onConflict: 'phone' }
+          );
+        }
+      }
     } catch {
       // ignore if app_users table not created yet
     }
