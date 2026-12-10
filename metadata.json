@@ -1,0 +1,8 @@
+{
+  "name": "Property",
+  "description": "White-label Property Marketplace powered by Supabase with live Super Admin branding, theme customization, and verified agent listings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

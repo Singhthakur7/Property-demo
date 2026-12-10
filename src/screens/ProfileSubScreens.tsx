@@ -1,0 +1,943 @@
+import React, { useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  Heart,
+  MapPin,
+  PhoneCall,
+  Receipt,
+  Search,
+  Share2,
+  ShoppingBag,
+  Trash2,
+} from 'lucide-react';
+import {
+  Order,
+  OrderStatus,
+  Product,
+  ProductSuggestion,
+  ProfileSubScreen,
+  StoreSettings,
+  UserProfile,
+  WalletTransaction,
+} from '../types/store';
+import { HELP_FAQS, SERVICEABLE_AREAS } from '../data/initialData';
+import {
+  buildOrderWhatsAppMessage,
+  buildTelUrl,
+  buildWhatsAppUrl,
+  formatRupees,
+  openExternalSafe,
+} from '../services/storeService';
+import {
+  buildMasterOrderCombinedSnapshot,
+  ensureSubOrderInvoiceSnapshot,
+  generateInvoicePDF,
+} from '../services/invoiceService';
+import { isOrderItemAvailable } from '../services/commissionService';
+import {
+  GoldCoinsIllustration,
+  ProductImage,
+  WhatsAppIcon,
+} from '../components/HardwareArtwork';
+import { InvoiceReceiptModal } from '../components/InvoiceReceiptModal';
+import { OrderTrackingTimeline } from '../components/OrderTrackingTimeline';
+
+interface ProfileSubScreensProps {
+  subScreen: ProfileSubScreen;
+  orders: Order[];
+  transactions: WalletTransaction[];
+  walletBalance: number;
+  wishlistIds: string[];
+  products: Product[];
+  profile: UserProfile;
+  settings: StoreSettings;
+  suggestions: ProductSuggestion[];
+  onBack: () => void;
+  onOpenProduct: (productId: string) => void;
+  onToggleWishlist: (productId: string) => void;
+  onAddSuggestion: (item: { productName: string; brand: string; notes: string }) => void;
+  onShowToast: (text: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+const STATUS_STYLE: Record<OrderStatus, string> = {
+  Pending: 'bg-amber-50 text-amber-700 border-amber-200',
+  Confirmed: 'bg-blue-50 text-blue-700 border-blue-200',
+  Packed: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  Shipped: 'bg-purple-50 text-purple-700 border-purple-200',
+  Delivered: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Cancelled: 'bg-rose-50 text-rose-700 border-rose-200',
+  'RTO Initiated': 'bg-orange-50 text-orange-800 border-orange-300',
+  'RTO Received': 'bg-red-50 text-red-800 border-red-300',
+};
+
+const TITLES: Record<ProfileSubScreen, string> = {
+  orders: 'Order History',
+  transactions: 'Transactions',
+  help: 'Help Center',
+  suggest: 'Suggest a Product',
+  wishlist: 'My Wishlist',
+  serviceable: 'Serviceable Areas',
+  refer: 'Refer & Earn',
+  terms: 'Terms & Privacy Policy',
+};
+
+export const ProfileSubScreens: React.FC<ProfileSubScreensProps> = ({
+  subScreen,
+  orders,
+  transactions,
+  walletBalance,
+  wishlistIds,
+  products,
+  profile,
+  settings,
+  suggestions,
+  onBack,
+  onOpenProduct,
+  onToggleWishlist,
+  onAddSuggestion,
+  onShowToast,
+}) => {
+  const [areaSearch, setAreaSearch] = useState('');
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [suggestName, setSuggestName] = useState('');
+  const [suggestBrand, setSuggestBrand] = useState('');
+  const [suggestNotes, setSuggestNotes] = useState('');
+  const [policyTab, setPolicyTab] = useState<'terms' | 'privacy' | 'shipping'>('terms');
+  const [activeInvoiceOrder, setActiveInvoiceOrder] = useState<Order | null>(null);
+
+  const wishlistProducts = products.filter((p) => wishlistIds.includes(p.id));
+
+  const filteredAreas = SERVICEABLE_AREAS.filter((a) => {
+    const q = areaSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      a.name.toLowerCase().includes(q) ||
+      a.city.toLowerCase().includes(q) ||
+      a.pin.includes(q)
+    );
+  });
+
+  const handleCopyReferral = async () => {
+    try {
+      await navigator.clipboard.writeText(profile.referralCode);
+      onShowToast(`Referral code ${profile.referralCode} copied!`, 'success');
+    } catch {
+      onShowToast(`Your code: ${profile.referralCode}`, 'info');
+    }
+  };
+
+  const handleShareReferral = () => {
+    const msg = `Discover verified listings on ${settings.storeName} (${settings.location})! Use my code *${profile.referralCode}* when booking.`;
+    openExternalSafe(buildWhatsAppUrl(settings.whatsappNumber, msg));
+  };
+
+  const handleSuggestSubmit = (e: React.FormEvent, sendViaWhatsApp = false) => {
+    e.preventDefault();
+    if (!suggestName.trim()) {
+      onShowToast('Please enter the listing or requirement title', 'error');
+      return;
+    }
+    onAddSuggestion({
+      productName: suggestName.trim(),
+      brand: suggestBrand.trim(),
+      notes: suggestNotes.trim(),
+    });
+    if (sendViaWhatsApp) {
+      const msg = [
+        `Hello *${settings.storeName}*, I'd like to request a listing:`,
+        `*Requirement:* ${suggestName.trim()}`,
+        suggestBrand.trim() ? `*Location / Area:* ${suggestBrand.trim()}` : '',
+        suggestNotes.trim() ? `*Details:* ${suggestNotes.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      openExternalSafe(buildWhatsAppUrl(settings.whatsappNumber, msg));
+    }
+    setSuggestName('');
+    setSuggestBrand('');
+    setSuggestNotes('');
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-[#FAFAFB]">
+      {/* Top Sub-Screen Header matching video */}
+      <header className="shrink-0 bg-white border-b border-neutral-100 safe-top z-20">
+        <div className="h-[54px] px-3 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Go back"
+            className="w-10 h-10 rounded-xl border border-neutral-200 flex items-center justify-center text-neutral-700 hover:bg-neutral-50 active:scale-95 transition"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <h1 className="text-[16.5px] font-bold text-neutral-900">
+            {TITLES[subScreen]}
+          </h1>
+          <div className="w-10" />
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto no-scrollbar pb-8">
+        {/* 1. ORDER HISTORY */}
+        {subScreen === 'orders' && (
+          <div className="p-4 space-y-3">
+            {orders.length === 0 ? (
+              <div className="py-20 text-center px-6">
+                <div className="w-16 h-16 rounded-2xl bg-neutral-100 text-neutral-400 flex items-center justify-center mx-auto mb-3">
+                  <Receipt className="w-8 h-8" />
+                </div>
+                <h2 className="text-[16px] font-bold text-neutral-900">
+                  No Orders Found
+                </h2>
+                <p className="mt-1 text-xs text-neutral-500">
+                  Orders you place from Cart will appear here with live status tracking.
+                </p>
+              </div>
+            ) : (
+              orders.map((order) => {
+                const subOrders = order.subOrders || [];
+                const advancePaid =
+                  order.advancePayableNow ?? 2 * order.deliveryCharge;
+                const codBalance =
+                  order.remainingCodBalance ??
+                  Math.max(0, (order.grandTotal || order.total) - advancePaid);
+                return (
+                  <div
+                    key={order.id}
+                    className="bg-white rounded-2xl border border-neutral-200/70 p-4 shadow-2xs space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[14px] font-mono font-black text-neutral-900 tabular-nums">
+                          Master Order: {order.id}
+                        </p>
+                        <p className="text-[11px] text-neutral-500 mt-0.5 tabular-nums">
+                          {order.invoiceNumber} · {order.paymentMode}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                          STATUS_STYLE[order.status]
+                        }`}
+                      >
+                        {order.status}
+                      </span>
+                    </div>
+
+                    {subOrders.length > 0 && (
+                      <div className="space-y-2">
+                        {subOrders.map((sub, sIdx) => {
+                          const subSnap = ensureSubOrderInvoiceSnapshot(
+                            sub,
+                            order,
+                            settings,
+                            sIdx + 1
+                          );
+                          return (
+                            <div
+                              key={sub.subOrderId}
+                              className="bg-slate-50 rounded-xl border border-slate-200 p-2.5 space-y-2"
+                            >
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-mono font-black text-slate-900">
+                                        {sub.subOrderId}
+                                      </span>
+                                      {sub.status === 'Cancelled' &&
+                                        sub.cancellationReason && (
+                                          <span className="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">
+                                            {sub.cancellationReason}
+                                          </span>
+                                        )}
+                                    </div>
+                                    <span className="block text-[10.5px] font-mono text-slate-600">
+                                      Invoice: {subSnap.invoiceNumber} · Shipment #
+                                      {sIdx + 1} · Fulfilled by{' '}
+                                      {settings.storeName || 'Property'}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      generateInvoicePDF(subSnap);
+                                      onShowToast(
+                                        `Downloaded ${subSnap.invoiceNumber} PDF!`,
+                                        'success'
+                                      );
+                                    }}
+                                    className="h-7 px-2.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 active:scale-95 transition"
+                                  >
+                                    <Download className="w-3 h-3 text-[#E85D1A]" />
+                                    <span>Invoice PDF</span>
+                                  </button>
+                                </div>
+                                <OrderTrackingTimeline
+                                  status={sub.status}
+                                  awbCode={sub.awbNumber || sub.awbCode}
+                                  logisticsPartner={
+                                    sub.courierName || sub.logisticsPartner
+                                  }
+                                  rejectionNote={sub.videoRejectionNote}
+                                  cancellationReason={sub.cancellationReason}
+                                  stockConfirmed={sub.stockConfirmed}
+                                  hasPackingVideo={Boolean(sub.packingVideoUrl)}
+                                  compact
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {(() => {
+                        const displayItems =
+                          subOrders.length > 0
+                            ? subOrders.flatMap((s) => s.items || [])
+                            : order.items || [];
+                        const hasRemovedItems = displayItems.some(
+                          (it) => !isOrderItemAvailable(it)
+                        );
+                        return (
+                          <>
+                            <div className="bg-neutral-50 rounded-xl p-2.5 space-y-1.5 text-xs">
+                              {displayItems.map((item, idx) => {
+                                const isAvail = isOrderItemAvailable(item);
+                                const origAmt = Number(
+                                  item.total || item.subtotal || 0
+                                );
+                                return (
+                                  <div
+                                    key={`${order.id}-${idx}`}
+                                    className={`flex items-start justify-between gap-2 ${
+                                      isAvail
+                                        ? 'text-neutral-700'
+                                        : 'text-neutral-400'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <p
+                                        className={`font-semibold truncate ${
+                                          isAvail
+                                            ? 'text-neutral-900'
+                                            : 'line-through text-neutral-500'
+                                        }`}
+                                      >
+                                        {item.productName || item.name} ×{' '}
+                                        {item.qty || item.quantity}
+                                      </p>
+                                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                        <p className="text-[11px] text-neutral-500 truncate">
+                                          {item.variantLabel || item.unit} ·
+                                          Fulfilled by{' '}
+                                          {settings.storeName || 'Property'}
+                                        </p>
+                                        {!isAvail && (
+                                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-extrabold">
+                                            Unavailable / Removed by Seller
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="text-right shrink-0 tabular-nums">
+                                      {isAvail ? (
+                                        <span className="font-bold text-neutral-900">
+                                          ₹{origAmt.toLocaleString('en-IN')}
+                                        </span>
+                                      ) : (
+                                        <div className="flex flex-col items-end">
+                                          <span className="text-[10px] line-through text-neutral-400">
+                                            ₹{origAmt.toLocaleString('en-IN')}
+                                          </span>
+                                          <span className="font-extrabold text-rose-600">
+                                            ₹0
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between pt-1 gap-2">
+                              <div className="text-xs text-neutral-600 space-y-0.5">
+                                <div>
+                                  Grand Total:{' '}
+                                  <span className="text-[14px] font-extrabold text-neutral-950 tabular-nums">
+                                    {formatRupees(order.grandTotal || order.total)}
+                                  </span>
+                                </div>
+                                {hasRemovedItems && (
+                                  <p className="text-[10.5px] font-semibold text-amber-700">
+                                    Recalculated final bill after seller stock
+                                    update
+                                  </p>
+                                )}
+                                <div className="text-[11px]">
+                                  <span className="text-emerald-700 font-bold">
+                                    Advance: {formatRupees(advancePaid)}
+                                  </span>{' '}
+                                  ·{' '}
+                                  <span className="text-[#E85D1A] font-extrabold">
+                                    COD Due: {formatRupees(codBalance)}
+                                  </span>
+                                </div>
+                              </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveInvoiceOrder(order)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-900 text-xs font-extrabold active:scale-95 transition"
+                        >
+                          <Receipt className="w-3.5 h-3.5 text-[#E85D1A]" />
+                          <span>View / Download Invoice (PDF)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const snap =
+                              subOrders.length === 1
+                                ? ensureSubOrderInvoiceSnapshot(
+                                    subOrders[0],
+                                    order,
+                                    settings,
+                                    1
+                                  )
+                                : buildMasterOrderCombinedSnapshot(
+                                    order,
+                                    settings
+                                  );
+                            generateInvoicePDF(snap);
+                            onShowToast(
+                              `Downloaded ${snap.invoiceNumber} PDF!`,
+                              'success'
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E85D1A] text-white text-xs font-bold active:scale-95 transition"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openExternalSafe(
+                              buildWhatsAppUrl(
+                                settings.whatsappSettings?.superAdminWhatsapp ||
+                                  settings.whatsappNumber,
+                                buildOrderWhatsAppMessage(order, settings)
+                              )
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] text-white text-xs font-bold active:scale-95 transition"
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
+                        </button>
+                      </div>
+                    </div>
+                          </>
+                        );
+                      })()}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {activeInvoiceOrder && (
+          <InvoiceReceiptModal
+            order={activeInvoiceOrder}
+            settings={settings}
+            onClose={() => setActiveInvoiceOrder(null)}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {/* 2. TRANSACTIONS */}
+        {subScreen === 'transactions' && (
+          <div className="p-4 space-y-4">
+            <div className="brand-gradient rounded-2xl p-4 text-white flex items-center justify-between shadow-sm">
+              <div>
+                <p className="text-xs text-orange-100">Available balance</p>
+                <p className="mt-1 text-[28px] font-extrabold tabular-nums">
+                  {formatRupees(walletBalance, true)}
+                </p>
+              </div>
+              <GoldCoinsIllustration className="w-20 h-20" />
+            </div>
+
+            <h2 className="text-[14.5px] font-bold text-neutral-900">
+              Recent Transactions
+            </h2>
+
+            {transactions.length === 0 ? (
+              <div className="py-14 text-center">
+                <Receipt className="w-10 h-10 text-neutral-300 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-neutral-600">
+                  No transactions yet
+                </p>
+                <p className="mt-1 text-xs text-neutral-400">
+                  Wallet recharges and bonuses will be recorded here.
+                </p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100">
+                {transactions.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="p-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-9 h-9 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center shrink-0">
+                        <ArrowDownLeft className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-semibold text-neutral-900 truncate">
+                          {tx.title}
+                        </p>
+                        <p className="text-[11px] text-neutral-400">{tx.createdAt}</p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <p className="text-[14px] font-extrabold text-[#16A34A]">
+                        +₹{(tx.amount + (tx.bonus || 0)).toLocaleString('en-IN')}
+                      </p>
+                      {tx.bonus ? (
+                        <p className="text-[10px] font-semibold text-[#E85D1A]">
+                          Incl. ₹{tx.bonus} bonus
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. HELP CENTER */}
+        {subScreen === 'help' && (
+          <div className="p-4 space-y-4">
+            <div className="bg-white rounded-2xl border border-neutral-200/70 p-4 space-y-3">
+              <h2 className="text-[15px] font-bold text-neutral-900">
+                Direct Store Support
+              </h2>
+              <p className="text-xs text-neutral-500 leading-relaxed">
+                {settings.storeName} · {settings.address}
+                <br />
+                Open Mon–Sun, 9:00 AM – 8:30 PM
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openExternalSafe(buildTelUrl(settings.whatsappNumber))}
+                  className="h-[44px] rounded-xl bg-[#E85D1A] text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-95 transition"
+                >
+                  <PhoneCall className="w-4 h-4" />
+                  <span>Call Store</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openExternalSafe(
+                      buildWhatsAppUrl(
+                        settings.whatsappNumber,
+                        `Hello ${settings.storeName}, I need help with an order.`
+                      )
+                    )
+                  }
+                  className="h-[44px] rounded-xl bg-[#25D366] text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-95 transition"
+                >
+                  <WhatsAppIcon className="w-4 h-4" />
+                  <span>WhatsApp Help</span>
+                </button>
+              </div>
+              <p className="text-center text-xs font-semibold text-neutral-600 tabular-nums">
+                Support Hotline: {settings.displayPhone}
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-[15px] font-bold text-neutral-900 mb-2.5">
+                Frequently Asked Questions
+              </h2>
+              <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100 overflow-hidden">
+                {HELP_FAQS.map((faq, idx) => {
+                  const expanded = openFaq === idx;
+                  return (
+                    <div key={idx}>
+                      <button
+                        type="button"
+                        onClick={() => setOpenFaq(expanded ? null : idx)}
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left"
+                      >
+                        <span className="text-[13.5px] font-semibold text-neutral-900">
+                          {faq.q}
+                        </span>
+                        {expanded ? (
+                          <ChevronUp className="w-4 h-4 text-[#E85D1A] shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" />
+                        )}
+                      </button>
+                      {expanded && (
+                        <p className="px-4 pb-3.5 text-xs text-neutral-500 leading-relaxed">
+                          {faq.a}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 4. SUGGEST A PRODUCT */}
+        {subScreen === 'suggest' && (
+          <div className="p-4 space-y-4">
+            <form
+              onSubmit={(e) => handleSuggestSubmit(e, false)}
+              className="bg-white rounded-2xl border border-neutral-200/70 p-4 space-y-3.5"
+            >
+              <div>
+                <h2 className="text-[15px] font-bold text-neutral-900">
+                  Request Hardware Item
+                </h2>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  Looking for a specific screw size, lock brand, or bulk fitting? Tell us!
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Product Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={suggestName}
+                  onChange={(e) => setSuggestName(e.target.value)}
+                  placeholder="e.g. SS 304 L-Drop 12 inch / Gypsum Screw 50mm"
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-[#E85D1A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Preferred Brand (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={suggestBrand}
+                  onChange={(e) => setSuggestBrand(e.target.value)}
+                  placeholder="e.g. Zincline, Godrej, Dorset, Link"
+                  className="w-full h-11 px-3.5 rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-[#E85D1A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Quantity / Notes
+                </label>
+                <textarea
+                  rows={3}
+                  value={suggestNotes}
+                  onChange={(e) => setSuggestNotes(e.target.value)}
+                  placeholder="Mention box count, finish, or urgent site deadline..."
+                  className="w-full p-3.5 rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-[#E85D1A] resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  className="h-[44px] rounded-xl bg-[#E85D1A] text-white text-xs font-bold active:scale-95 transition"
+                >
+                  Save Request
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleSuggestSubmit(e, true)}
+                  className="h-[44px] rounded-xl bg-[#25D366] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+                >
+                  <WhatsAppIcon className="w-4 h-4" />
+                  <span>Send on WhatsApp</span>
+                </button>
+              </div>
+            </form>
+
+            {suggestions.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold text-neutral-500 uppercase tracking-wide px-1">
+                  Your Submitted Requests ({suggestions.length})
+                </h3>
+                {suggestions.map((s) => (
+                  <div
+                    key={s.id}
+                    className="bg-white rounded-xl border border-neutral-200/70 p-3 text-xs"
+                  >
+                    <p className="font-bold text-neutral-900">{s.productName}</p>
+                    {s.brand && (
+                      <p className="text-neutral-500 mt-0.5">Brand: {s.brand}</p>
+                    )}
+                    {s.notes && <p className="text-neutral-500 mt-0.5">{s.notes}</p>}
+                    <p className="text-[10px] text-neutral-400 mt-1">{s.createdAt}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. MY WISHLIST */}
+        {subScreen === 'wishlist' && (
+          <div className="p-4">
+            {wishlistProducts.length === 0 ? (
+              <div className="py-20 text-center px-6">
+                <Heart className="w-12 h-12 text-orange-300 mx-auto mb-3 stroke-[1.7]" />
+                <h2 className="text-[16px] font-bold text-neutral-900">
+                  Your wishlist is empty
+                </h2>
+                <p className="mt-1 text-xs text-neutral-500">
+                  Tap the heart icon on any product to save it for quick reordering.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {wishlistProducts.map((product) => (
+                  <div
+                    key={product.id}
+                    className="bg-white rounded-2xl border border-neutral-200/70 p-3 flex items-center gap-3 shadow-2xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenProduct(product.id)}
+                      className="w-16 h-16 rounded-xl bg-[#F5F6F8] p-1.5 shrink-0"
+                    >
+                      <ProductImage
+                        imageUrl={product.imageUrl}
+                        artworkKey={product.artworkKey}
+                        alt={product.name}
+                        className="w-full h-full object-contain"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProduct(product.id)}
+                      className="flex-1 min-w-0 text-left"
+                    >
+                      <p className="text-[13.5px] font-semibold text-neutral-900 line-clamp-2">
+                        {product.name}
+                      </p>
+                      <p className="text-xs text-neutral-500 mt-0.5">
+                        {product.unit} · MOQ {product.moq}
+                      </p>
+                      <p className="text-[14.5px] font-extrabold text-[#E85D1A] mt-1 tabular-nums">
+                        ₹{product.price}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Remove from wishlist"
+                      onClick={() => onToggleWishlist(product.id)}
+                      className="w-9 h-9 rounded-xl bg-neutral-100 text-neutral-500 hover:text-rose-600 flex items-center justify-center shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 6. SERVICEABLE AREAS (Matching Reference Video Searchable List) */}
+        {subScreen === 'serviceable' && (
+          <div className="p-4 space-y-3.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={areaSearch}
+                onChange={(e) => setAreaSearch(e.target.value)}
+                placeholder="Search area or pincode..."
+                className="w-full h-11 pl-10 pr-4 bg-white rounded-xl border border-neutral-200 text-sm focus:outline-none focus:border-[#E85D1A]"
+              />
+            </div>
+
+            <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100 overflow-hidden">
+              {filteredAreas.map((area) => (
+                <div
+                  key={area.name}
+                  className="px-4 py-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-orange-50 text-[#E85D1A] flex items-center justify-center shrink-0">
+                      <MapPin className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-bold text-neutral-900">
+                        {area.name}
+                      </p>
+                      <p className="text-[11.5px] text-neutral-500">
+                        {area.city} · PIN {area.pin}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#16A34A] shrink-0">
+                    {area.eta}
+                  </span>
+                </div>
+              ))}
+              {filteredAreas.length === 0 && (
+                <div className="p-6 text-center text-xs text-neutral-500">
+                  Area not listed? Contact {settings.displayPhone} for bulk transport quotes.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 7. REFER & EARN (Matching Reference Video Orange Top Banner + Referral Code Box) */}
+        {subScreen === 'refer' && (
+          <div>
+            <div className="brand-gradient px-5 py-7 text-white text-center rounded-b-3xl">
+              <div className="w-16 h-16 rounded-2xl bg-white/20 flex items-center justify-center mx-auto mb-3">
+                <ShoppingBag className="w-8 h-8 text-white" />
+              </div>
+              <h2 className="text-[20px] font-extrabold">Refer Fellow Contractors</h2>
+              <p className="mt-1.5 text-xs text-orange-100 max-w-[280px] mx-auto leading-relaxed">
+                Invite contractors, carpenters &amp; builders in NCR. On their first
+                order of ₹1,000+, both of you earn ₹100 wallet bonus!
+              </p>
+            </div>
+
+            <div className="p-4 space-y-4">
+              <div className="bg-white rounded-2xl border border-neutral-200/70 p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] text-neutral-400 font-medium">
+                    Your Referral Code
+                  </p>
+                  <p className="text-[20px] font-extrabold text-neutral-900 tracking-wider mt-0.5">
+                    {profile.referralCode}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyReferral}
+                    aria-label="Copy referral code"
+                    className="w-10 h-10 rounded-xl bg-neutral-100 text-neutral-700 flex items-center justify-center active:scale-95 transition"
+                  >
+                    <Copy className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShareReferral}
+                    aria-label="Share on WhatsApp"
+                    className="w-10 h-10 rounded-xl bg-[#25D366] text-white flex items-center justify-center active:scale-95 transition"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleShareReferral}
+                className="w-full h-[46px] rounded-xl bg-[#E85D1A] text-white font-bold text-sm shadow-sm active:scale-[0.985] transition"
+              >
+                Share Invite on WhatsApp
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 8. TERMS & PRIVACY POLICY */}
+        {subScreen === 'terms' && (
+          <div className="p-4 space-y-3.5">
+            <div className="grid grid-cols-3 gap-1.5 bg-neutral-200/60 p-1 rounded-xl">
+              {(
+                [
+                  { id: 'terms', label: 'Terms' },
+                  { id: 'privacy', label: 'Privacy' },
+                  { id: 'shipping', label: 'Shipping' },
+                ] as const
+              ).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPolicyTab(id)}
+                  className={`py-2 rounded-lg text-xs font-bold transition ${
+                    policyTab === id
+                      ? 'bg-white text-[#E85D1A] shadow-2xs'
+                      : 'text-neutral-600'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-neutral-200/70 p-4 text-xs text-neutral-600 leading-relaxed space-y-3">
+              {policyTab === 'terms' && (
+                <>
+                  <h3 className="text-sm font-bold text-neutral-900">
+                    Terms &amp; Conditions — {settings.storeName}
+                  </h3>
+                  <p>
+                    All pricing, availability, and booking terms listed on{' '}
+                    {settings.storeName} are published by verified platform
+                    partners and reviewed for transparency.
+                  </p>
+                  <p>
+                    For booking adjustments, site visit rescheduling, or
+                    disputes, contact our support desk on WhatsApp at{' '}
+                    {settings.displayPhone}.
+                  </p>
+                </>
+              )}
+              {policyTab === 'privacy' && (
+                <>
+                  <h3 className="text-sm font-bold text-neutral-900">Privacy Policy</h3>
+                  <p>
+                    {settings.storeName} collects only your name, phone number,
+                    email, and location preferences to coordinate verified
+                    inquiries and bookings securely.
+                  </p>
+                </>
+              )}
+              {policyTab === 'shipping' && (
+                <>
+                  <h3 className="text-sm font-bold text-neutral-900">
+                    Verification &amp; Service Policy
+                  </h3>
+                  <p>
+                    Site visit requests and documentation handovers are
+                    typically scheduled within 24–48 hours depending on agent
+                    and location availability.
+                  </p>
+                  <p>
+                    Standard booking fees and applicable service charges are
+                    itemized clearly before confirmation.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

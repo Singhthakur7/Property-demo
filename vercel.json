@@ -1,0 +1,22 @@
+{
+  "crons": [
+    {
+      "path": "/api/cleanup-videos",
+      "schedule": "0 2 * * *"
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/$1"
+    },
+    {
+      "source": "/OneSignalSDKWorker.js",
+      "destination": "/OneSignalSDKWorker.js"
+    },
+    {
+      "source": "/((?!api/|OneSignalSDKWorker\\.js|OneSignalSDKUpdaterWorker\\.js).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

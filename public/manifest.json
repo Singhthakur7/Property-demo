@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Property — Verified Property Marketplace",
+  "short_name": "Property",
+  "description": "White-label property marketplace for verified residential, commercial, and land listings.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0F766E",
+  "background_color": "#FFFFFF",
+  "categories": ["business", "lifestyle", "shopping"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

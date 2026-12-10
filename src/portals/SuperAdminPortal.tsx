@@ -1,0 +1,6202 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BadgeIndianRupee,
+  Ban,
+  BarChart3,
+  Bell,
+  BellRing,
+  Boxes,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  EyeOff,
+  FileVideo,
+  ImagePlus,
+  KeyRound,
+  Layers,
+  LayoutDashboard,
+  Loader2,
+  LogOut,
+  Megaphone,
+  MessageCircle,
+  Package,
+  Palette,
+  Percent,
+  Plus,
+  Printer,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  ShoppingBag,
+  Store,
+  Trash2,
+  Truck,
+  Users,
+  Video,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  ApprovalStatus,
+  ArtworkKey,
+  Category,
+  CourierPartner,
+  Order,
+  OrderStatus,
+  Product,
+  ProductVariant,
+  PropertyFurnishingStatus,
+  PropertyListingStatus,
+  PropertyListingType,
+  StoreSettings,
+  SubOrderStatus,
+  ThemeSettings,
+  Vendor,
+  VendorDispatchMode,
+  VendorPayout,
+  VendorPayoutMode,
+  VendorSubOrder,
+} from '../types/store';
+import {
+  IN_HOUSE_VENDOR_NAME,
+  SESSION_KEYS,
+  SUPER_ADMIN_CONFIG,
+  escapeCsvCell,
+  generateStrongPassword,
+  sanitizeImageUrl,
+} from '../config';
+import { uploadImageToSupabaseStorage } from '../lib/supabaseClient';
+import {
+  getPushPermissionStatus,
+  identifyAdminPushUser,
+  logoutPushUser,
+  normalizePhoneForPush,
+  NotificationTargetType,
+  PushPermissionStatus,
+  requestPushAlertPermission,
+  sendPushNotification,
+} from '../lib/notifications';
+import {
+  buildOrderWhatsAppMessage,
+  buildVendorSubOrderWhatsAppAlert,
+  buildWhatsAppUrl,
+  formatRupees,
+  openExternalSafe,
+} from '../services/storeService';
+import {
+  getNextVendorCode,
+  marketplaceService,
+} from '../services/marketplaceService';
+import {
+  getSubOrderVendorBaseTotal,
+  isOrderItemAvailable,
+  isRtoStatus,
+  resolveEffectiveCommissionRate,
+  RTO_REASON_PRESETS,
+} from '../services/commissionService';
+import {
+  DISPATCH_MODE_LIST,
+  DISPATCH_MODE_META,
+  getPlatformAddress,
+  getPlatformEmail,
+  getPlatformSupportPhone,
+  resolveVendorDispatchMode,
+} from '../services/dispatchPrivacyService';
+import {
+  buildMasterOrderCombinedSnapshot,
+  ensureSubOrderInvoiceSnapshot,
+  generateAwbShippingLabelPDF,
+  generateInvoicePDF,
+  generateInvoiceToVendorPDF,
+  generatePickupChallanPDF,
+} from '../services/invoiceService';
+import {
+  BrandLogo,
+  ProductImage,
+  WhatsAppIcon,
+} from '../components/HardwareArtwork';
+import { OrderTrackingTimeline } from '../components/OrderTrackingTimeline';
+import { ShippingLabelModal } from '../components/ShippingLabelModal';
+import { InvoiceReceiptModal } from '../components/InvoiceReceiptModal';
+import { CommissionPayoutsTab } from '../components/CommissionPayoutsTab';
+import { MultiImageUploader } from '../components/MultiImageUploader';
+import { QuickStockManagementTab } from '../components/QuickStockManagementTab';
+import { ProductAnalyticsTab } from '../components/ProductAnalyticsTab';
+import { WhiteLabelBrandingTab } from '../components/WhiteLabelBrandingTab';
+import { ApiIntegrationsTab } from '../components/ApiIntegrationsTab';
+import { useBranding } from '../context/BrandingContext';
+import { RealtimeChatPanel } from '../components/RealtimeChatPanel';
+import {
+  ActiveCallSession,
+  IncomingCallPopup,
+  ZegoCallOverlay,
+} from '../components/ZegoCallModal';
+import {
+  IncomingCallSignal,
+  initiateCallSignal,
+  subscribeToIncomingCall,
+  subscribeToUserChats,
+  SUPER_ADMIN_CHAT_IDENTITY,
+  updateIncomingCallStatus,
+} from '../lib/firebaseChat';
+import { appConfig } from '../config/appConfig';
+
+type SuperTab =
+  | 'dashboard'
+  | 'messages'
+  | 'branding'
+  | 'api-integrations'
+  | 'video-queue'
+  | 'orders'
+  | 'commissions'
+  | 'vendors'
+  | 'products'
+  | 'stock'
+  | 'analytics'
+  | 'notifications'
+  | 'logistics'
+  | 'settings';
+
+type BroadcastAudienceChoice =
+  | 'all'
+  | 'customers'
+  | 'vendors'
+  | 'specific_vendor'
+  | 'specific_customer';
+
+interface SentBroadcastRecord {
+  id: string;
+  audienceLabel: string;
+  title: string;
+  message: string;
+  url: string;
+  recipients?: number;
+  sentAt: string;
+}
+
+interface SuperAdminPortalProps {
+  vendors: Vendor[];
+  products: Product[];
+  orders: Order[];
+  payouts?: VendorPayout[];
+  categories: Category[];
+  settings: StoreSettings;
+  isLiveFirebase: boolean;
+  firebaseHasProducts: boolean;
+  onBackToStore: () => void;
+  onSaveVendor: (vendor: Vendor) => Promise<void>;
+  onUpdateVendor: (vendorId: string, patch: Partial<Vendor>) => Promise<void>;
+  onDeleteVendor: (vendorId: string) => Promise<void>;
+  onSaveProduct: (product: Product) => Promise<void>;
+  onUpdateProduct: (productId: string, patch: Partial<Product>) => Promise<void>;
+  onDeleteProduct: (productId: string) => Promise<void>;
+  onUpdateOrderStatus: (
+    orderId: string,
+    status: OrderStatus,
+    rtoReason?: string
+  ) => Promise<void>;
+  onApproveSubOrderVideo?: (
+    masterOrderId: string,
+    subOrderId: string
+  ) => Promise<void>;
+  onRejectSubOrderVideo?: (
+    masterOrderId: string,
+    subOrderId: string,
+    rejectionNote: string
+  ) => Promise<void>;
+  onToggleSubOrderClaimHold?: (
+    masterOrderId: string,
+    subOrderId: string,
+    holdForClaim: boolean
+  ) => Promise<void>;
+  onUpdateSubOrderStatus?: (
+    masterOrderId: string,
+    subOrderId: string,
+    nextStatus: SubOrderStatus,
+    rtoReason?: string
+  ) => Promise<void>;
+  onRestockSubOrder?: (
+    masterOrderId: string,
+    subOrderId: string
+  ) => Promise<{ restockedUnits: number; alreadyRestocked: boolean }>;
+  onRestockMasterOrder?: (
+    masterOrderId: string
+  ) => Promise<{ restockedUnits: number; alreadyRestocked: boolean }>;
+  onRecordPayout?: (input: {
+    vendorId: string;
+    vendorCode: string;
+    vendorName: string;
+    amount: number;
+    paymentMode: VendorPayoutMode;
+    transactionRef: string;
+    payoutDate: string;
+    notes?: string;
+  }) => Promise<void>;
+  onCleanExpiredVideos?: () => Promise<{
+    cleanedCount: number;
+    retentionDays: number;
+  }>;
+  onUpdateOrderCourier?: (params: {
+    masterOrderId: string;
+    subOrderId?: string;
+    courierName: string;
+    courierLogoUrl?: string;
+    awbNumber: string;
+    numBoxes?: number;
+  }) => Promise<void>;
+  courierPartners?: CourierPartner[];
+  onSaveCourierPartner?: (partner: {
+    id?: string;
+    name: string;
+    code: string;
+    logoUrl: string;
+  }) => Promise<CourierPartner>;
+  onDeleteCourierPartner?: (partnerId: string) => Promise<void>;
+  onUpdateStockInline?: (params: {
+    productId: string;
+    newStock: number;
+    variantId?: string;
+    sku?: string;
+  }) => Promise<void>;
+  onSaveSettings: (settings: StoreSettings) => Promise<void>;
+  onSeedStarterCatalog?: () => Promise<void>;
+  onShowToast: (text: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+const ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Confirmed',
+  'Packed',
+  'Shipped',
+  'Delivered',
+  'Cancelled',
+  'RTO Initiated',
+  'RTO Received',
+];
+
+const SUB_ORDER_STATUSES: SubOrderStatus[] = [
+  'New Order',
+  'Pending Video Approval',
+  'Video Rejected',
+  'Packed',
+  'Ready for Dispatch',
+  'In Transit',
+  'Delivered',
+  'Cancelled',
+  'RTO Initiated',
+  'RTO Received',
+];
+
+const ARTWORK_OPTIONS: { key: ArtworkKey; label: string }[] = [
+  { key: 'cat-door-fitting', label: 'Scandinavian Timber Gable Home' },
+  { key: 'cat-fasteners', label: 'Modern Obsidian & Amber Villa' },
+  { key: 'cat-locks', label: 'Classic Architectural Townhouse' },
+  { key: 'cat-pipes', label: 'Victorian Heritage Manor' },
+  { key: 'cat-cement-plywood', label: 'High-Rise Glass Sky Tower' },
+  { key: 'cat-paints', label: 'Luxury Waterfront Estate' },
+  { key: 'drywall-screw', label: 'Minimalist Gable Villa' },
+  { key: 'hex-bolt', label: 'Contemporary Glass Residence' },
+  { key: 'mortise-lock', label: 'Urban Bay-Window Townhouse' },
+  { key: 'upvc-pipe', label: 'Green Turret Heritage Villa' },
+  { key: 'opc-cement', label: 'Commercial Office Tower' },
+];
+
+function readSuperSession(): boolean {
+  try {
+    return (
+      window.localStorage.getItem(SESSION_KEYS.superAdmin) === 'authenticated'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
+  vendors,
+  products,
+  orders,
+  payouts = [],
+  categories,
+  settings,
+  onBackToStore,
+  onSaveVendor,
+  onUpdateVendor,
+  onDeleteVendor,
+  onSaveProduct,
+  onUpdateProduct,
+  onDeleteProduct,
+  onUpdateOrderStatus,
+  onApproveSubOrderVideo,
+  onRejectSubOrderVideo,
+  onToggleSubOrderClaimHold,
+  onUpdateSubOrderStatus,
+  onRestockSubOrder,
+  onRestockMasterOrder,
+  onRecordPayout,
+  onCleanExpiredVideos,
+  onUpdateOrderCourier,
+  courierPartners = [],
+  onSaveCourierPartner,
+  onDeleteCourierPartner,
+  onUpdateStockInline,
+  onSaveSettings,
+  onShowToast,
+}) => {
+  const { branding, saveBranding } = useBranding();
+  const [isAuthed, setIsAuthed] = useState<boolean>(() => readSuperSession());
+  const [loginEmail, setLoginEmail] = useState<string>(SUPER_ADMIN_CONFIG.email);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPw, setShowLoginPw] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
+  const [activeTab, setActiveTab] = useState<SuperTab>('dashboard');
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [incomingCall, setIncomingCall] = useState<IncomingCallSignal | null>(
+    null
+  );
+  const [activeCallSession, setActiveCallSession] =
+    useState<ActiveCallSession | null>(null);
+  const [pushPerm, setPushPerm] = useState<PushPermissionStatus>(() =>
+    getPushPermissionStatus()
+  );
+
+  // Subscribe to Super Admin's real-time Firebase chats & incoming ZegoCloud calls
+  useEffect(() => {
+    if (!isAuthed) return;
+    const unsubChats = subscribeToUserChats(
+      SUPER_ADMIN_CHAT_IDENTITY.userId,
+      (_chats, totalUnread) => {
+        setUnreadChatCount(totalUnread);
+      }
+    );
+    const unsubCall = subscribeToIncomingCall(
+      SUPER_ADMIN_CHAT_IDENTITY.userId,
+      (call) => {
+        setIncomingCall(call);
+      }
+    );
+    return () => {
+      unsubChats();
+      unsubCall();
+    };
+  }, [isAuthed]);
+
+  // --- Broadcast Notification Composer State ---
+  const [bcAudience, setBcAudience] = useState<BroadcastAudienceChoice>('all');
+  const [bcVendorCode, setBcVendorCode] = useState('');
+  const [bcCustomerPhone, setBcCustomerPhone] = useState('');
+  const [bcTitle, setBcTitle] = useState('');
+  const [bcMessage, setBcMessage] = useState('');
+  const [bcUrl, setBcUrl] = useState<'/' | '/vendor' | '/admin'>('/');
+  const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
+  const [broadcastFeedback, setBroadcastFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [recentBroadcasts, setRecentBroadcasts] = useState<
+    SentBroadcastRecord[]
+  >([]);
+
+  // Master Order Lookup & Modals
+  const [masterOrderQuery, setMasterOrderQuery] = useState('');
+  const [selectedInvoiceOrder, setSelectedInvoiceOrder] =
+    useState<Order | null>(null);
+  const [selectedInvoiceSubOrderId, setSelectedInvoiceSubOrderId] = useState<
+    string | undefined
+  >(undefined);
+  const [selectedShippingLabel, setSelectedShippingLabel] = useState<{
+    subOrder: VendorSubOrder;
+    masterOrder: Order;
+  } | null>(null);
+  const [rejectionNotesMap, setRejectionNotesMap] = useState<
+    Record<string, string>
+  >({});
+
+  // --- Vendor Management State ---
+  const [vendorSearch, setVendorSearch] = useState('');
+  const [vendorModalOpen, setVendorModalOpen] = useState(false);
+  const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
+  const [vCode, setVCode] = useState('');
+  const [vShopName, setVShopName] = useState('');
+  const [vOwnerName, setVOwnerName] = useState('');
+  const [vPhone, setVPhone] = useState('');
+  const [vWhatsapp, setVWhatsapp] = useState('');
+  const [vPincode, setVPincode] = useState('110001');
+  const [vCity, setVCity] = useState<string>(appConfig.brand.defaultLocation);
+  const [vGstin, setVGstin] = useState('');
+  const [vLoginId, setVLoginId] = useState('');
+  const [vPassword, setVPassword] = useState('');
+  const [vCommission, setVCommission] = useState(
+    String(settings.defaultCommissionPercent || 10)
+  );
+  const [vDispatchMode, setVDispatchMode] = useState<'' | VendorDispatchMode>(
+    ''
+  );
+  const [resetPwVendor, setResetPwVendor] = useState<Vendor | null>(null);
+  const [newResetPw, setNewResetPw] = useState('');
+  const [confirmDeleteVendor, setConfirmDeleteVendor] =
+    useState<Vendor | null>(null);
+
+  // --- Products Moderation State ---
+  const [prodSearch, setProdSearch] = useState('');
+  const [prodVendorFilter, setProdVendorFilter] = useState('all');
+  const [prodCategoryFilter, setProdCategoryFilter] = useState('all');
+  const [prodApprovalFilter, setProdApprovalFilter] = useState<
+    'all' | ApprovalStatus
+  >('all');
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [pVendorId, setPVendorId] = useState('');
+  const [pTitle, setPTitle] = useState('');
+  const [pCategory, setPCategory] = useState(categories[0]?.id || 'residential');
+  const [pSubCategory, setPSubCategory] = useState('');
+  const [pListingType, setPListingType] = useState<PropertyListingType>('Buy');
+  const [pPropertyLocation, setPPropertyLocation] = useState('');
+  const [pAreaSqft, setPAreaSqft] = useState('1450');
+  const [pBhkRooms, setPBhkRooms] = useState('3 BHK');
+  const [pBathrooms, setPBathrooms] = useState('2');
+  const [pFurnishingStatus, setPFurnishingStatus] =
+    useState<PropertyFurnishingStatus>('Semi-Furnished');
+  const [pAmenitiesText, setPAmenitiesText] = useState(
+    'Covered Parking, 24×7 Security, Power Backup'
+  );
+  const [pShortVideoUrl, setPShortVideoUrl] = useState('');
+  const [pMapUrl, setPMapUrl] = useState('');
+  const [pShowPhone, setPShowPhone] = useState(false);
+  const [pListingStatus, setPListingStatus] =
+    useState<PropertyListingStatus>('active');
+  const [clearingDemoListings, setClearingDemoListings] = useState(false);
+  const [pHsnCode, setPHsnCode] = useState('');
+  const [pMoq, setPMoq] = useState('1');
+  const [pImages, setPImages] = useState<string[]>([]);
+  const [pArtworkKey, setPArtworkKey] = useState<ArtworkKey>('cat-door-fitting');
+  const [pDescription, setPDescription] = useState('');
+  const [pApproval, setPApproval] = useState<ApprovalStatus>('approved');
+  const [pIsActive, setPIsActive] = useState(true);
+  const [pVariants, setPVariants] = useState<ProductVariant[]>([]);
+  const [pMarkupPercent, setPMarkupPercent] = useState('10');
+  const [confirmDeleteProduct, setConfirmDeleteProduct] =
+    useState<Product | null>(null);
+
+  // --- Orders Filter, Courier/AWB & RTO Prompt State ---
+  const [orderVendorFilter, setOrderVendorFilter] = useState('all');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<
+    'all' | 'rto' | OrderStatus
+  >('all');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [courierDrafts, setCourierDrafts] = useState<
+    Record<
+      string,
+      {
+        courierName: string;
+        courierLogoUrl?: string;
+        awbNumber: string;
+        numBoxes?: number;
+      }
+    >
+  >({});
+  const [savingCourierKey, setSavingCourierKey] = useState<string | null>(null);
+  const [rtoPromptTarget, setRtoPromptTarget] = useState<
+    | { kind: 'master'; orderId: string; nextStatus: OrderStatus }
+    | {
+        kind: 'sub';
+        masterOrderId: string;
+        subOrderId: string;
+        nextStatus: SubOrderStatus;
+      }
+    | null
+  >(null);
+  const [rtoReasonPreset, setRtoReasonPreset] = useState<string>(
+    RTO_REASON_PRESETS[0]
+  );
+  const [rtoCustomReason, setRtoCustomReason] = useState('');
+  const [restockingKey, setRestockingKey] = useState<string | null>(null);
+
+  // --- Logistics Partner Setup State ---
+  const [logPartnerName, setLogPartnerName] = useState(
+    settings.logisticsSettings?.partnerName || 'Delhivery B2B Surface'
+  );
+  const [logServiceToken, setLogServiceToken] = useState(
+    settings.logisticsSettings?.merchantCode || ''
+  );
+  const [logCallbackUrl, setLogCallbackUrl] = useState(
+    settings.logisticsSettings?.dispatchAlertEndpoint || ''
+  );
+  const [logWarehouseName, setLogWarehouseName] = useState(
+    settings.logisticsSettings?.pickupWarehouseName ||
+      'Property Central Hub'
+  );
+  const [logWarehousePincode, setLogWarehousePincode] = useState(
+    settings.logisticsSettings?.pickupPincode || '110001'
+  );
+  const [logBaseDelivery, setLogBaseDelivery] = useState(
+    String(settings.logisticsSettings?.baseDeliveryChargePerVendor ?? 150)
+  );
+  const [logPerKgRate, setLogPerKgRate] = useState(
+    String(settings.logisticsSettings?.perKgRate ?? 15)
+  );
+
+  // --- WhatsApp Alert Setup, GST, Packing Video Retention & 3-Color Theme State ---
+  const [waAdminNumber, setWaAdminNumber] = useState(
+    settings.whatsappSettings?.adminNotifyPhone || settings.whatsappNumber
+  );
+  const [waEndpointUrl, setWaEndpointUrl] = useState(
+    settings.whatsappSettings?.alertServiceEndpoint || ''
+  );
+  const [waAutoAlerts, setWaAutoAlerts] = useState(
+    settings.whatsappSettings?.enableAutoOrderAlerts ?? true
+  );
+
+  const [gstEnabledSetting, setGstEnabledSetting] = useState(
+    Boolean(settings.gstSettings?.enableGst ?? settings.enableGST)
+  );
+  const [gstinSetting, setGstinSetting] = useState(
+    settings.gstSettings?.gstinNumber || '09AABCH2026H1Z5'
+  );
+  const [gstPercentSetting, setGstPercentSetting] = useState(
+    String(
+      settings.gstSettings?.defaultGstPercent ?? settings.gstPercent ?? 18
+    )
+  );
+
+  const [videoRetentionDays, setVideoRetentionDays] = useState(
+    String(settings.videoAutoDeleteDays ?? 15)
+  );
+  const [isCleaningVideos, setIsCleaningVideos] = useState(false);
+
+  const [sStoreName, setSStoreName] = useState(settings.storeName);
+  const [sLogoUrl, setSLogoUrl] = useState(
+    settings.themeSettings?.logoUrl || ''
+  );
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [sSupportPhone, setSSupportPhone] = useState(
+    getPlatformSupportPhone(settings)
+  );
+  const [sPlatformEmail, setSPlatformEmail] = useState(
+    getPlatformEmail(settings)
+  );
+  const [sLocation, setSLocation] = useState(getPlatformAddress(settings));
+  const [sDefaultDispatchMode, setSDefaultDispatchMode] =
+    useState<VendorDispatchMode>(settings.defaultDispatchMode || 'hub_pickup');
+
+  // Dynamic Courier Partners Manager state
+  const [cpEditId, setCpEditId] = useState<string | undefined>(undefined);
+  const [cpName, setCpName] = useState('');
+  const [cpCode, setCpCode] = useState('');
+  const [cpLogoUrl, setCpLogoUrl] = useState('');
+  const [cpUploading, setCpUploading] = useState(false);
+  const [cpSaving, setCpSaving] = useState(false);
+
+  const [sAdminPassword, setSAdminPassword] = useState(
+    settings.adminPassword || SUPER_ADMIN_CONFIG.password
+  );
+  const [sPrimaryColor, setSPrimaryColor] = useState(
+    settings.themeSettings?.primaryColor || '#F97316'
+  );
+  const [sSecondaryColor, setSSecondaryColor] = useState(
+    settings.themeSettings?.secondaryColor || '#1E293B'
+  );
+  const [sAccentColor, setSAccentColor] = useState(
+    settings.themeSettings?.accentColor || '#EA580C'
+  );
+
+  // Sync local form states when live settings update from DB
+  useEffect(() => {
+    setSStoreName(settings.storeName);
+    setSLogoUrl(settings.themeSettings?.logoUrl || '');
+    setSSupportPhone(getPlatformSupportPhone(settings));
+    setSPlatformEmail(getPlatformEmail(settings));
+    setSLocation(getPlatformAddress(settings));
+    setSDefaultDispatchMode(settings.defaultDispatchMode || 'hub_pickup');
+    setSPrimaryColor(settings.themeSettings?.primaryColor || '#F97316');
+    setSSecondaryColor(settings.themeSettings?.secondaryColor || '#1E293B');
+    setSAccentColor(settings.themeSettings?.accentColor || '#EA580C');
+    setGstEnabledSetting(
+      Boolean(settings.gstSettings?.enableGst ?? settings.enableGST)
+    );
+    setGstinSetting(settings.gstSettings?.gstinNumber || '09AABCH2026H1Z5');
+    setGstPercentSetting(
+      String(
+        settings.gstSettings?.defaultGstPercent ?? settings.gstPercent ?? 18
+      )
+    );
+    setVideoRetentionDays(String(settings.videoAutoDeleteDays ?? 15));
+    setSAdminPassword(settings.adminPassword || SUPER_ADMIN_CONFIG.password);
+    setLogPartnerName(
+      settings.logisticsSettings?.partnerName || 'Delhivery B2B Surface'
+    );
+    setLogServiceToken(settings.logisticsSettings?.merchantCode || '');
+    setLogCallbackUrl(settings.logisticsSettings?.dispatchAlertEndpoint || '');
+    setLogBaseDelivery(
+      String(settings.logisticsSettings?.baseDeliveryChargePerVendor ?? 150)
+    );
+    setWaAdminNumber(
+      settings.whatsappSettings?.adminNotifyPhone || settings.whatsappNumber
+    );
+    setWaEndpointUrl(settings.whatsappSettings?.alertServiceEndpoint || '');
+  }, [settings]);
+
+  // Tag Super Admin push identity whenever signed in
+  useEffect(() => {
+    if (isAuthed) {
+      identifyAdminPushUser();
+    }
+  }, [isAuthed]);
+
+  // --- Auth Handlers ---
+  const handleSuperLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const expectedPw = settings.adminPassword || SUPER_ADMIN_CONFIG.password;
+    const emailMatch =
+      !loginEmail.trim() ||
+      loginEmail.trim().toLowerCase() ===
+        SUPER_ADMIN_CONFIG.email.toLowerCase();
+
+    if (
+      emailMatch &&
+      (loginPassword === expectedPw ||
+        loginPassword === SUPER_ADMIN_CONFIG.password)
+    ) {
+      setIsAuthed(true);
+      setLoginError('');
+      identifyAdminPushUser();
+      try {
+        window.localStorage.setItem(SESSION_KEYS.superAdmin, 'authenticated');
+      } catch {
+        // ignore
+      }
+      onShowToast('Welcome to Super Admin Panel', 'success');
+    } else {
+      setLoginError('Invalid Super Admin Email or Password.');
+    }
+  };
+
+  const handleLogout = () => {
+    logoutPushUser();
+    setIsAuthed(false);
+    setLoginPassword('');
+    try {
+      window.localStorage.removeItem(SESSION_KEYS.superAdmin);
+    } catch {
+      // ignore
+    }
+    onShowToast('Logged out of Super Admin Panel', 'info');
+  };
+
+  const handleEnableAdminAlerts = async () => {
+    const res = await requestPushAlertPermission();
+    setPushPerm(res.status);
+    if (res.granted) {
+      identifyAdminPushUser();
+      onShowToast('Admin order & packing video alerts enabled!', 'success');
+    } else if (res.status === 'denied') {
+      onShowToast(
+        'Notifications are blocked in your browser settings.',
+        'info'
+      );
+    } else {
+      onShowToast(
+        'Alerts are available on your live browser or mobile app.',
+        'info'
+      );
+    }
+  };
+
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBroadcastFeedback(null);
+
+    const cleanTitle = bcTitle.trim();
+    const cleanMessage = bcMessage.trim();
+    if (!cleanTitle || !cleanMessage) {
+      setBroadcastFeedback({
+        type: 'error',
+        text: 'Please enter both a notification title and message.',
+      });
+      return;
+    }
+
+    let targetType: NotificationTargetType = 'all';
+    let externalUserId: string | undefined;
+    let audienceLabel = 'All Users';
+
+    if (bcAudience === 'all') {
+      targetType = 'all';
+      audienceLabel = 'All Users';
+    } else if (bcAudience === 'customers') {
+      targetType = 'customers';
+      audienceLabel = 'All Customers / Retailers';
+    } else if (bcAudience === 'vendors') {
+      targetType = 'vendors';
+      audienceLabel = 'All Vendors';
+    } else if (bcAudience === 'specific_vendor') {
+      const selectedCode = (bcVendorCode || vendors[0]?.vendorCode || '')
+        .trim()
+        .toUpperCase();
+      if (!selectedCode) {
+        setBroadcastFeedback({
+          type: 'error',
+          text: 'Please select a vendor to notify.',
+        });
+        return;
+      }
+      targetType = 'specific_user';
+      externalUserId = selectedCode;
+      const vMatch = vendors.find(
+        (v) => v.vendorCode.toUpperCase() === selectedCode
+      );
+      audienceLabel = vMatch
+        ? `Vendor [${selectedCode}] ${vMatch.shopName}`
+        : `Vendor [${selectedCode}]`;
+    } else if (bcAudience === 'specific_customer') {
+      const cleanPhone = normalizePhoneForPush(bcCustomerPhone);
+      if (cleanPhone.length < 10) {
+        setBroadcastFeedback({
+          type: 'error',
+          text: 'Please enter a valid 10-digit customer phone number.',
+        });
+        return;
+      }
+      targetType = 'specific_user';
+      externalUserId = cleanPhone;
+      audienceLabel = `Customer (+91 ${cleanPhone})`;
+    }
+
+    setIsSendingBroadcast(true);
+    try {
+      const result = await sendPushNotification({
+        targetType,
+        externalUserId,
+        title: cleanTitle,
+        message: cleanMessage,
+        url: bcUrl,
+      });
+
+      if (result.success) {
+        const countLabel =
+          typeof result.recipients === 'number' && result.recipients > 0
+            ? ` (${result.recipients} recipient${result.recipients === 1 ? '' : 's'} reached)`
+            : '';
+        setBroadcastFeedback({
+          type: 'success',
+          text: `Broadcast sent to ${audienceLabel}${countLabel}!`,
+        });
+        setRecentBroadcasts((prev) => [
+          {
+            id: result.id || `bc-${Date.now()}`,
+            audienceLabel,
+            title: cleanTitle,
+            message: cleanMessage,
+            url: bcUrl,
+            recipients: result.recipients,
+            sentAt: new Date().toLocaleTimeString('en-IN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          },
+          ...prev,
+        ]);
+        setBcTitle('');
+        setBcMessage('');
+        onShowToast('Broadcast notification sent!', 'success');
+      } else {
+        setBroadcastFeedback({
+          type: 'error',
+          text:
+            result.error ||
+            'Could not deliver notification right now. Please try again.',
+        });
+      }
+    } finally {
+      setIsSendingBroadcast(false);
+    }
+  };
+
+  // --- Flatten all Vendor Sub-Orders across all Master Orders ---
+  const allSubOrders = useMemo(() => {
+    const list: Array<{
+      masterOrder: Order;
+      subOrder: VendorSubOrder;
+    }> = [];
+    orders.forEach((order) => {
+      (order.subOrders || []).forEach((sub) => {
+        list.push({ masterOrder: order, subOrder: sub });
+      });
+    });
+    return list;
+  }, [orders]);
+
+  const pendingVideoSubOrders = useMemo(
+    () =>
+      allSubOrders.filter(
+        (item) => item.subOrder.status === 'Pending Video Approval'
+      ),
+    [allSubOrders]
+  );
+
+  // --- Dashboard Metrics ---
+  const stats = useMemo(() => {
+    const activeVendors = vendors.filter((v) => v.isActive).length;
+    const validOrders = orders.filter((o) => o.orderStatus !== 'Cancelled');
+    const totalRevenue = validOrders.reduce(
+      (sum, o) => sum + (o.grandTotal || o.totalAmount),
+      0
+    );
+    const totalAdvanceCollected = validOrders.reduce(
+      (sum, o) => sum + (o.advancePayableNow ?? 2 * o.deliveryCharge),
+      0
+    );
+    const totalPendingCod = validOrders.reduce((sum, o) => {
+      if (o.orderStatus === 'Delivered') return sum;
+      const adv = o.advancePayableNow ?? 2 * o.deliveryCharge;
+      return (
+        sum +
+        (o.remainingCodBalance ??
+          Math.max(0, (o.grandTotal || o.totalAmount) - adv))
+      );
+    }, 0);
+
+    return {
+      totalVendors: vendors.length,
+      activeVendors,
+      totalMasterOrders: orders.length,
+      totalSubOrders: allSubOrders.length,
+      pendingVideoApprovals: pendingVideoSubOrders.length,
+      totalRevenue,
+      totalAdvanceCollected,
+      totalPendingCod,
+    };
+  }, [vendors, orders, allSubOrders, pendingVideoSubOrders]);
+
+  // Per-vendor sales & commission breakdown
+  const vendorRevenueMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { sales: number; commission: number; subOrdersCount: number }
+    >();
+    orders.forEach((o) => {
+      if (o.orderStatus === 'Cancelled') return;
+      (o.subOrders || []).forEach((sub) => {
+        const vObj = vendors.find(
+          (x) => x.id === sub.vendorId || x.vendorId === sub.vendorId
+        );
+        const commPct = vObj ? vObj.commissionPercent : 10;
+        const prev = map.get(sub.vendorId) || {
+          sales: 0,
+          commission: 0,
+          subOrdersCount: 0,
+        };
+        const commAmt = Math.round((sub.subtotal * commPct) / 100);
+        map.set(sub.vendorId, {
+          sales: prev.sales + sub.subtotal,
+          commission: prev.commission + commAmt,
+          subOrdersCount: prev.subOrdersCount + 1,
+        });
+      });
+    });
+    return map;
+  }, [orders, vendors]);
+
+  // Master Order Lookup Results
+  const masterLookupOrders = useMemo(() => {
+    const q = masterOrderQuery.trim().toLowerCase();
+    if (!q) return orders.slice(0, 8);
+    return orders.filter(
+      (o) =>
+        o.id.toLowerCase().includes(q) ||
+        (o.invoiceNumber || '').toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        o.customerPhone.includes(q) ||
+        (o.subOrders || []).some(
+          (s) =>
+            s.subOrderId.toLowerCase().includes(q) ||
+            s.vendorCode.toLowerCase().includes(q) ||
+            s.vendorName.toLowerCase().includes(q)
+        )
+    );
+  }, [orders, masterOrderQuery]);
+
+  // --- Filtered Vendors ---
+  const filteredVendors = useMemo(() => {
+    const q = vendorSearch.trim().toLowerCase();
+    if (!q) return vendors;
+    return vendors.filter(
+      (v) =>
+        (v.vendorCode || '').toLowerCase().includes(q) ||
+        v.shopName.toLowerCase().includes(q) ||
+        v.ownerName.toLowerCase().includes(q) ||
+        v.phone.includes(q)
+    );
+  }, [vendors, vendorSearch]);
+
+  // --- Filtered Products ---
+  const filteredProducts = useMemo(() => {
+    const q = prodSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (prodVendorFilter !== 'all' && p.vendorId !== prodVendorFilter) {
+        return false;
+      }
+      if (prodCategoryFilter !== 'all' && p.categoryId !== prodCategoryFilter) {
+        return false;
+      }
+      if (
+        prodApprovalFilter !== 'all' &&
+        p.approvalStatus !== prodApprovalFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.vendorName.toLowerCase().includes(q) ||
+        (p.vendorCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [
+    products,
+    prodSearch,
+    prodVendorFilter,
+    prodCategoryFilter,
+    prodApprovalFilter,
+  ]);
+
+  const rtoOrdersCount = useMemo(() => {
+    return orders.filter(
+      (o) =>
+        isRtoStatus(o.orderStatus) ||
+        (o.subOrders || []).some((s) => isRtoStatus(s.status))
+    ).length;
+  }, [orders]);
+
+  // --- Filtered Orders ---
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (orderStatusFilter === 'rto') {
+        const hasRto =
+          isRtoStatus(o.orderStatus) ||
+          (o.subOrders || []).some((s) => isRtoStatus(s.status));
+        if (!hasRto) return false;
+      } else if (
+        orderStatusFilter !== 'all' &&
+        o.orderStatus !== orderStatusFilter
+      ) {
+        return false;
+      }
+      if (
+        orderVendorFilter !== 'all' &&
+        !o.items.some((i) => i.vendorId === orderVendorFilter)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        o.orderId.toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        o.phone.includes(q) ||
+        (o.subOrders || []).some((s) => s.subOrderId.toLowerCase().includes(q))
+      );
+    });
+  }, [orders, orderStatusFilter, orderVendorFilter, orderSearch]);
+
+  const handleConfirmRtoStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rtoPromptTarget) return;
+    const finalReason =
+      rtoReasonPreset === 'Other'
+        ? rtoCustomReason.trim() || 'Other'
+        : rtoCustomReason.trim()
+        ? `${rtoReasonPreset} — ${rtoCustomReason.trim()}`
+        : rtoReasonPreset;
+
+    try {
+      if (rtoPromptTarget.kind === 'master') {
+        await onUpdateOrderStatus(
+          rtoPromptTarget.orderId,
+          rtoPromptTarget.nextStatus,
+          finalReason
+        );
+        onShowToast(
+          `Order ${rtoPromptTarget.orderId} marked ${rtoPromptTarget.nextStatus}`,
+          'success'
+        );
+      } else if (onUpdateSubOrderStatus) {
+        await onUpdateSubOrderStatus(
+          rtoPromptTarget.masterOrderId,
+          rtoPromptTarget.subOrderId,
+          rtoPromptTarget.nextStatus,
+          finalReason
+        );
+        onShowToast(
+          `Sub-Order ${rtoPromptTarget.subOrderId} marked ${rtoPromptTarget.nextStatus}`,
+          'success'
+        );
+      }
+      setRtoPromptTarget(null);
+      setRtoCustomReason('');
+    } catch {
+      onShowToast('Could not update RTO status.', 'error');
+    }
+  };
+
+  // --- Vendor Modal Openers ---
+  const openCreateVendor = () => {
+    const nextCode = getNextVendorCode(vendors);
+    setEditingVendor(null);
+    setVCode(nextCode);
+    setVShopName('');
+    setVOwnerName('');
+    setVPhone('');
+    setVWhatsapp('');
+    setVPincode('110001');
+    setVCity(appConfig.brand.defaultLocation);
+    setVGstin('');
+    setVLoginId(nextCode);
+    setVPassword(generateStrongPassword());
+    setVCommission(String(settings.defaultCommissionPercent ?? 10));
+    setVDispatchMode('');
+    setVendorModalOpen(true);
+  };
+
+  const openEditVendor = (vendor: Vendor) => {
+    setEditingVendor(vendor);
+    setVCode(vendor.vendorCode || 'V001');
+    setVShopName(vendor.shopName);
+    setVOwnerName(vendor.ownerName);
+    setVPhone(vendor.phone);
+    setVWhatsapp(vendor.whatsappNumber || vendor.phone);
+    setVPincode(vendor.pickupPincode || '110001');
+    setVCity(vendor.address || vendor.city);
+    setVGstin(vendor.gstin || '');
+    setVLoginId(vendor.loginId || vendor.phone);
+    setVPassword(vendor.password);
+    setVCommission(
+      vendor.customCommissionPercent !== undefined &&
+        vendor.customCommissionPercent !== null
+        ? String(vendor.customCommissionPercent)
+        : ''
+    );
+    setVDispatchMode(vendor.dispatchMode || '');
+    setVendorModalOpen(true);
+  };
+
+  const handleSaveVendorForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedShop = vShopName.trim();
+    const cleanedOwner = vOwnerName.trim();
+    const cleanedPw = vPassword.trim();
+    const trimmedComm = vCommission.trim();
+    const customCommissionPercent =
+      trimmedComm === ''
+        ? null
+        : Math.max(0, Math.min(80, Number(trimmedComm) || 0));
+    const commNum =
+      customCommissionPercent !== null
+        ? customCommissionPercent
+        : settings.defaultCommissionPercent ?? 10;
+
+    if (!cleanedShop || !cleanedOwner || !cleanedPw) {
+      onShowToast('Please fill all required vendor fields', 'error');
+      return;
+    }
+
+    const vendorId = editingVendor ? editingVendor.id : '';
+    const vendorCode = (vCode.trim() || getNextVendorCode(vendors)).toUpperCase();
+    const phoneDigits = vPhone.replace(/\D/g, '') || vWhatsapp.replace(/\D/g, '');
+    if (!phoneDigits) {
+      onShowToast('Please enter a valid vendor phone / WhatsApp number', 'error');
+      return;
+    }
+    const whatsappDigits = vWhatsapp.replace(/\D/g, '') || phoneDigits;
+
+    const payload: Vendor = {
+      id: vendorId,
+      vendorId,
+      vendorCode,
+      shopName: cleanedShop,
+      ownerName: cleanedOwner,
+      phone: phoneDigits,
+      whatsappNumber: whatsappDigits,
+      address: vCity.trim() || appConfig.brand.defaultLocation,
+      city: vCity.trim() || appConfig.brand.defaultLocation,
+      pickupPincode: vPincode.trim() || '110001',
+      gstin: vGstin.trim().toUpperCase(),
+      status: editingVendor ? editingVendor.status : 'approved',
+      loginId: vLoginId.trim() || phoneDigits,
+      password: cleanedPw,
+      commissionPercent: commNum,
+      customCommissionPercent,
+      dispatchMode: vDispatchMode || null,
+      isActive: editingVendor ? editingVendor.isActive : true,
+      createdAt: editingVendor?.createdAt || new Date().toISOString(),
+    };
+
+    try {
+      await onSaveVendor(payload);
+      setVendorModalOpen(false);
+      onShowToast(
+        editingVendor
+          ? `Vendor [${vendorCode}] ${cleanedShop} updated!`
+          : `Vendor [${vendorCode}] ${cleanedShop} created!`,
+        'success'
+      );
+    } catch {
+      onShowToast('Could not save vendor. Please verify details.', 'error');
+    }
+  };
+
+  const buildVendorInviteText = (v: Vendor) =>
+    [
+      `Hello *${v.ownerName}* (*${v.shopName}*),`,
+      `Your B2B Vendor account on *${settings.storeName}* is active!`,
+      ``,
+      `*Vendor Code:* ${v.vendorCode}`,
+      `*Portal URL:* ${window.location.origin}/vendor`,
+      `*Login Phone / Code:* ${v.phone} (or ${v.vendorCode})`,
+      `*Password:* ${v.password}`,
+    ].join('\n');
+
+  const handleCopyCredentials = async (v: Vendor) => {
+    try {
+      await navigator.clipboard.writeText(buildVendorInviteText(v));
+      onShowToast(`Copied credentials for [${v.vendorCode}]`, 'success');
+    } catch {
+      onShowToast(`Code: ${v.vendorCode} | Pass: ${v.password}`, 'info');
+    }
+  };
+
+  // --- Product Modal Openers ---
+  const openCreateProduct = () => {
+    if (vendors.length === 0) {
+      onShowToast(
+        'Please create at least one vendor account before adding a product.',
+        'info'
+      );
+      setActiveTab('vendors');
+      return;
+    }
+    setEditingProduct(null);
+    setPVendorId(vendors[0].id);
+    setPTitle('');
+    setPCategory(categories[0]?.id || 'residential');
+    setPSubCategory(categories[0]?.subCategories[0] || 'Apartments');
+    setPListingType('Buy');
+    setPPropertyLocation(vendors[0].city || 'Prime Metro Zone');
+    setPAreaSqft('1450');
+    setPBhkRooms('3 BHK');
+    setPBathrooms('2');
+    setPFurnishingStatus('Semi-Furnished');
+    setPAmenitiesText('Covered Parking, 24×7 Security, Power Backup');
+    setPShortVideoUrl('');
+    setPMapUrl('');
+    setPShowPhone(false);
+    setPListingStatus('active');
+    setPHsnCode('');
+    setPMoq('1');
+    setPImages([]);
+    setPArtworkKey('cat-door-fitting');
+    setPDescription('');
+    setPApproval('approved');
+    setPIsActive(true);
+    setPMarkupPercent('10');
+    setPVariants([
+      {
+        id: `var-${Date.now()}-1`,
+        label: 'Standard Unit',
+        unit: '1 Unit',
+        brand: vendors[0].shopName || IN_HOUSE_VENDOR_NAME,
+        vendorPrice: 22000,
+        sellingPrice: 25000,
+        price: 25000,
+        mrp: 28000,
+        stock: 10,
+        sku: `${vendors[0].vendorCode || 'PR'}-SKU-01`,
+      },
+    ]);
+    setProductModalOpen(true);
+  };
+
+  const openEditProduct = (p: Product) => {
+    setEditingProduct(p);
+    setPVendorId(p.vendorId || vendors[0]?.id || '');
+    setPTitle(p.name);
+    setPCategory(p.categoryId);
+    setPSubCategory(p.subCategory);
+    setPListingType(p.listingType || 'Buy');
+    setPPropertyLocation(p.propertyLocation || 'Prime Metro Zone');
+    setPAreaSqft(String(p.areaSqft || 1450));
+    setPBhkRooms(p.bhkRooms || '3 BHK');
+    setPBathrooms(String(p.bathrooms || 2));
+    setPFurnishingStatus(p.furnishingStatus || 'Semi-Furnished');
+    setPAmenitiesText(
+      Array.isArray(p.amenities) && p.amenities.length > 0
+        ? p.amenities.join(', ')
+        : 'Covered Parking, 24×7 Security, Power Backup'
+    );
+    setPShortVideoUrl(p.shortVideoUrl || '');
+    setPMapUrl(p.mapUrl || '');
+    setPShowPhone(Boolean(p.showPhone));
+    setPListingStatus(p.listingStatus || 'active');
+    setPHsnCode(p.hsnCode || '');
+    setPMoq(String(p.moq));
+    const existingGallery =
+      Array.isArray(p.images) && p.images.length > 0
+        ? p.images.filter(Boolean).slice(0, 6)
+        : p.imageUrl
+        ? [p.imageUrl]
+        : [];
+    setPImages(existingGallery);
+    setPArtworkKey(p.artworkKey);
+    setPDescription(p.description);
+    setPApproval(p.approvalStatus);
+    setPIsActive(p.isActive);
+    const baseP = Number(p.vendorPrice ?? p.price) || 100;
+    const sellP = Number(p.sellingPrice ?? p.price) || baseP;
+    const currentPct =
+      baseP > 0 ? Math.max(0, Math.round(((sellP - baseP) / baseP) * 100)) : 10;
+    setPMarkupPercent(String(currentPct));
+    setPVariants(
+      p.variants && p.variants.length > 0
+        ? p.variants.map((v) => {
+            const vBase =
+              typeof v.vendorPrice === 'number' && v.vendorPrice > 0
+                ? v.vendorPrice
+                : typeof p.vendorPrice === 'number' && p.vendorPrice > 0
+                ? p.vendorPrice
+                : v.price;
+            const vSell =
+              typeof v.sellingPrice === 'number' && v.sellingPrice > 0
+                ? v.sellingPrice
+                : v.price || sellP;
+            return {
+              ...v,
+              vendorPrice: vBase,
+              sellingPrice: vSell,
+              price: vSell,
+            };
+          })
+        : [
+            {
+              id: `${p.id}-default`,
+              label: p.unit,
+              unit: p.unit,
+              brand: p.vendorName,
+              vendorPrice: baseP,
+              sellingPrice: sellP,
+              price: sellP,
+              mrp: p.mrp,
+              stock: p.stock,
+              sku: p.sku || `HH-${p.id.slice(-4).toUpperCase()}`,
+            },
+          ]
+    );
+    setProductModalOpen(true);
+  };
+
+  const handleBrandLogoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      onShowToast('Please choose a logo image under 5 MB', 'error');
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    try {
+      const publicUrl = await uploadImageToSupabaseStorage(file, 'branding');
+      setSLogoUrl(publicUrl);
+      onShowToast('Brand logo uploaded! Click Save Settings to apply.', 'success');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not upload brand logo.';
+      onShowToast(msg, 'error');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
+  const handleCourierLogoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      onShowToast('Please choose a courier logo image under 5 MB', 'error');
+      return;
+    }
+    setCpUploading(true);
+    try {
+      const publicUrl = await uploadImageToSupabaseStorage(file, 'couriers');
+      setCpLogoUrl(publicUrl);
+      onShowToast('Courier partner logo uploaded!', 'success');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not upload courier logo.';
+      onShowToast(msg, 'error');
+    } finally {
+      setCpUploading(false);
+    }
+  };
+
+  const handleSaveCourierPartnerForm = async () => {
+    if (!onSaveCourierPartner) return;
+    if (!cpName.trim()) {
+      onShowToast('Enter a courier partner name (e.g. Delhivery, Blue Dart)', 'error');
+      return;
+    }
+    setCpSaving(true);
+    try {
+      await onSaveCourierPartner({
+        id: cpEditId,
+        name: cpName.trim(),
+        code: (cpCode.trim() || cpName.replace(/[^A-Za-z0-9]/g, '')).toUpperCase(),
+        logoUrl: cpLogoUrl.trim(),
+      });
+      setCpEditId(undefined);
+      setCpName('');
+      setCpCode('');
+      setCpLogoUrl('');
+      onShowToast('Courier partner saved!', 'success');
+    } catch {
+      onShowToast('Could not save courier partner.', 'error');
+    } finally {
+      setCpSaving(false);
+    }
+  };
+
+  const handleSaveProductForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pTitle.trim() || pVariants.length === 0) {
+      onShowToast(
+        'Please enter a product title and at least 1 variant',
+        'error'
+      );
+      return;
+    }
+
+    const vendorObj =
+      vendors.find((v) => v.id === pVendorId || v.vendorId === pVendorId) ||
+      vendors[0];
+    if (!vendorObj) {
+      onShowToast('Please select a valid vendor for this product.', 'error');
+      return;
+    }
+
+    const vendorName = vendorObj.shopName || IN_HOUSE_VENDOR_NAME;
+    const vendorCode = vendorObj.vendorCode || 'V001';
+
+    const cleanVariants: ProductVariant[] = pVariants.map((v, idx) => {
+      const vendorPrice = Math.max(
+        1,
+        Number(v.vendorPrice ?? v.price) || 100
+      );
+      const sellingPrice = Math.max(
+        1,
+        Number(v.sellingPrice ?? v.price) || vendorPrice
+      );
+      const mrp = Math.max(sellingPrice, Number(v.mrp) || sellingPrice);
+      const stock = Math.max(0, Number(v.stock) || 0);
+      return {
+        id: v.id || `var-${Date.now()}-${idx + 1}`,
+        label: v.label.trim() || v.unit.trim() || `Variant ${idx + 1}`,
+        unit: v.unit.trim() || v.label.trim() || '1 Unit',
+        brand: v.brand.trim() || vendorName,
+        vendorPrice,
+        sellingPrice,
+        price: sellingPrice,
+        mrp,
+        stock,
+        sku: v.sku.trim() || `${vendorCode}-SKU-0${idx + 1}`,
+      };
+    });
+
+    const primary = cleanVariants[0];
+    const totalStock = cleanVariants.reduce((s, v) => s + v.stock, 0);
+    const productId = editingProduct ? editingProduct.id : '';
+    const sanitizedGallery = pImages
+      .map((u) => sanitizeImageUrl(u))
+      .filter((u): u is string => Boolean(u))
+      .slice(0, 6);
+    const cleanImg = sanitizedGallery[0] || '';
+
+    const parsedAmenities = pAmenitiesText
+      .split(',')
+      .map((a) => a.trim())
+      .filter(Boolean);
+
+    const payload: Product = {
+      id: productId,
+      productId,
+      vendorId: vendorObj.id,
+      vendorCode,
+      vendorName,
+      name: pTitle.trim(),
+      title: pTitle.trim(),
+      categoryId: pCategory,
+      category: pCategory,
+      subCategory: pSubCategory.trim() || 'General',
+      vendorPrice: primary.vendorPrice ?? primary.price,
+      sellingPrice: primary.sellingPrice ?? primary.price,
+      price: primary.sellingPrice ?? primary.price,
+      mrp: primary.mrp,
+      stock: totalStock,
+      sku: primary.sku,
+      unit: primary.unit,
+      moq: Math.max(1, Number(pMoq) || 1),
+      inStock: totalStock > 0 && pIsActive,
+      isActive: pIsActive,
+      approvalStatus: pApproval,
+      ordersPlaced: editingProduct?.ordersPlaced || 'Verified Property Listing',
+      rating: editingProduct?.rating || '4.8',
+      deliveryText:
+        editingProduct?.deliveryText || 'Same-day site visit available',
+      description:
+        pDescription.trim() ||
+        'Verified listing available on Property Marketplace.',
+      specifications: editingProduct?.specifications || [],
+      variants: cleanVariants,
+      hsnCode: pHsnCode.trim().toUpperCase(),
+      imageUrl: cleanImg,
+      images: sanitizedGallery,
+      artworkKey: pArtworkKey,
+      popular: true,
+      productViews: editingProduct?.productViews ?? 0,
+      addToCartCount: editingProduct?.addToCartCount ?? 0,
+      unitsSold: editingProduct?.unitsSold ?? 0,
+      createdAt: editingProduct?.createdAt || new Date().toISOString(),
+      listingType: pListingType,
+      propertyLocation:
+        pPropertyLocation.trim() || vendorObj.city || 'Prime Metro Zone',
+      areaSqft: Math.max(100, Number(pAreaSqft) || 1450),
+      bhkRooms: pBhkRooms.trim() || '3 BHK',
+      bathrooms: Math.max(1, Number(pBathrooms) || 2),
+      furnishingStatus: pFurnishingStatus,
+      amenities: parsedAmenities,
+      shortVideoUrl: pShortVideoUrl.trim(),
+      mapUrl: pMapUrl.trim(),
+      showPhone: pShowPhone,
+      listingStatus: pListingStatus,
+      isDemo: editingProduct?.isDemo ?? false,
+    };
+
+    try {
+      await onSaveProduct(payload);
+      setProductModalOpen(false);
+      onShowToast(
+        editingProduct ? 'Property updated!' : 'Property added to catalog!',
+        'success'
+      );
+    } catch {
+      onShowToast('Could not save property.', 'error');
+    }
+  };
+
+  // --- Save Logistics Partner Setup ---
+  const handleSaveLogisticsSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const baseDel = Math.max(50, Number(logBaseDelivery) || 150);
+    const perKg = Math.max(1, Number(logPerKgRate) || 15);
+    await onSaveSettings({
+      ...settings,
+      deliveryCharge: baseDel,
+      logisticsSettings: {
+        partnerName: logPartnerName,
+        merchantCode: logServiceToken.trim(),
+        dispatchAlertEndpoint: logCallbackUrl.trim(),
+        pickupWarehouseName: logWarehouseName.trim(),
+        pickupPincode: logWarehousePincode.trim() || '110001',
+        baseDeliveryChargePerVendor: baseDel,
+        perKgRate: perKg,
+        enableLiveTracking: true,
+      },
+    });
+    onShowToast('Logistics Partner Setup saved!', 'success');
+  };
+
+  // --- Save WhatsApp Alert Setup, GST, Video Retention & 3-Color Theme ---
+  const handleSaveGlobalSettingsAndTheme = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextTheme: ThemeSettings = {
+      primaryColor: sPrimaryColor,
+      secondaryColor: sSecondaryColor,
+      accentColor: sAccentColor,
+      brandName: sStoreName.trim() || appConfig.brand.defaultName,
+      logoUrl: sLogoUrl.trim(),
+      contactPhone: sSupportPhone.trim() || appConfig.brand.defaultPhone,
+    };
+
+    const gstPct = Math.max(0, Math.min(28, Number(gstPercentSetting) || 18));
+    const retDays = Number(videoRetentionDays) || 15;
+
+    const cleanPhone = sSupportPhone.trim() || appConfig.brand.defaultPhone;
+    const cleanEmail = sPlatformEmail.trim() || appConfig.brand.defaultEmail;
+    const cleanAddress =
+      sLocation.trim() || appConfig.brand.defaultAddress;
+
+    await onSaveSettings({
+      ...settings,
+      storeName: sStoreName.trim() || appConfig.brand.defaultName,
+      supportPhone: cleanPhone,
+      displayPhone: cleanPhone,
+      platformSupportPhone: cleanPhone,
+      platformEmail: cleanEmail,
+      whatsappNumber:
+        waAdminNumber.replace(/\D/g, '') || appConfig.brand.defaultWhatsapp,
+      location: cleanAddress,
+      address: cleanAddress,
+      platformAddress: cleanAddress,
+      defaultDispatchMode: sDefaultDispatchMode,
+      enableGST: gstEnabledSetting,
+      gstPercent: gstPct,
+      videoAutoDeleteDays: retDays,
+      adminPassword: sAdminPassword.trim() || 'Admin@2026',
+      whatsappSettings: {
+        adminNotifyPhone:
+          waAdminNumber.replace(/\D/g, '') || appConfig.brand.defaultWhatsapp,
+        alertServiceEndpoint: waEndpointUrl.trim(),
+        enableAutoOrderAlerts: waAutoAlerts,
+      },
+      gstSettings: {
+        enableGst: gstEnabledSetting,
+        gstinNumber: gstinSetting.trim() || '07AABCP2026P1Z5',
+        defaultGstPercent: gstPct,
+      },
+      themeSettings: nextTheme,
+    });
+    onShowToast(
+      'Platform Settings, Dispatch Privacy Mode, GST & Theme saved live!',
+      'success'
+    );
+  };
+
+  const handleManualCleanExpiredVideos = async () => {
+    if (!onCleanExpiredVideos) return;
+    setIsCleaningVideos(true);
+    try {
+      const res = await onCleanExpiredVideos();
+      if (res.cleanedCount > 0) {
+        onShowToast(
+          `Cleaned ${res.cleanedCount} expired packing video(s) older than ${res.retentionDays} days!`,
+          'success'
+        );
+      } else {
+        onShowToast(
+          `No expired delivered videos older than ${res.retentionDays} days found.`,
+          'info'
+        );
+      }
+    } catch {
+      onShowToast('Could not run expired video cleanup check.', 'error');
+    } finally {
+      setIsCleaningVideos(false);
+    }
+  };
+
+  // --- Export CSV ---
+  const handleExportOrdersCsv = () => {
+    if (filteredOrders.length === 0) {
+      onShowToast('No orders to export', 'info');
+      return;
+    }
+    const headers = [
+      'Master Order ID',
+      'Sub-Order IDs',
+      'Date',
+      'Customer Name',
+      'Phone',
+      'Grand Total (INR)',
+      'Advance Paid (INR)',
+      'COD Balance (INR)',
+      'Status',
+    ];
+    const rows = filteredOrders.map((o) => {
+      const subStr = (o.subOrders || []).map((s) => s.subOrderId).join(' | ');
+      const adv = o.advancePayableNow ?? 2 * o.deliveryCharge;
+      const cod = o.remainingCodBalance ?? Math.max(0, o.grandTotal - adv);
+      return [
+        escapeCsvCell(o.orderId),
+        escapeCsvCell(subStr),
+        escapeCsvCell(o.createdAt),
+        escapeCsvCell(o.customerName),
+        escapeCsvCell(o.phone),
+        escapeCsvCell(o.grandTotal),
+        escapeCsvCell(adv),
+        escapeCsvCell(cod),
+        escapeCsvCell(o.orderStatus),
+      ].join(',');
+    });
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `property-marketplace-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }, 100);
+    onShowToast('Exported Master & Sub-Orders CSV', 'success');
+  };
+
+  // ==================== LOGIN SCREEN ====================
+  if (!isAuthed) {
+    return (
+      <div className="min-h-[100dvh] bg-neutral-950 text-white flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={onBackToStore}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-400 hover:text-white transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Storefront</span>
+            </button>
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E85D1A]">
+              <Shield className="w-3.5 h-3.5" />
+              Super Admin (/admin)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3.5">
+            <BrandLogo className="w-12 h-12 shrink-0" />
+            <div>
+              <h1 className="text-xl font-extrabold tracking-tight text-white">
+                {settings.storeName}
+              </h1>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                B2B Multi-Vendor Control Tower &amp; Video Approval Desk
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSuperLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                Super Admin Email
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => {
+                  setLoginEmail(e.target.value);
+                  if (loginError) setLoginError('');
+                }}
+                placeholder={SUPER_ADMIN_CONFIG.email}
+                className="w-full h-11 px-3.5 rounded-xl bg-neutral-950 border border-neutral-800 text-sm text-white focus:outline-none focus:border-[#E85D1A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                Super Admin Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showLoginPw ? 'text' : 'password'}
+                  required
+                  value={loginPassword}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
+                  placeholder="Enter Super Admin password"
+                  className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-neutral-950 border border-neutral-800 text-sm text-white focus:outline-none focus:border-[#E85D1A]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPw((v) => !v)}
+                  className="w-10 h-11 flex items-center justify-center text-neutral-400 hover:text-white absolute right-0 top-0"
+                >
+                  {showLoginPw ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {loginError && (
+              <p className="text-xs font-semibold text-rose-400 bg-rose-950/60 border border-rose-800/60 rounded-xl px-3 py-2">
+                {loginError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full h-11 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-white font-bold text-sm shadow-lg shadow-orange-600/25 active:scale-[0.99] transition"
+            >
+              Sign In to Super Admin
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== AUTHENTICATED SUPER ADMIN DASHBOARD ====================
+  return (
+    <div className="min-h-[100dvh] bg-neutral-950 text-neutral-100 flex flex-col">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 bg-neutral-900/95 backdrop-blur-md border-b border-neutral-800 safe-top">
+        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo className="w-9 h-9 shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-extrabold text-white truncate">
+                  {settings.storeName} · Super Admin
+                </h1>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800/60">
+                  B2B Control Tower
+                </span>
+              </div>
+              <p className="text-[11px] text-neutral-400 truncate">
+                Master Order Lookup · Packing Video Approval · Logistics &amp;
+                Theme
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {pushPerm === 'default' && (
+              <button
+                type="button"
+                onClick={handleEnableAdminAlerts}
+                className="h-9 px-3 rounded-lg bg-[#E85D1A]/20 hover:bg-[#E85D1A]/30 border border-[#E85D1A]/40 text-xs font-bold text-[#FF8A3D] flex items-center gap-1.5 whitespace-nowrap transition"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Enable Order Alerts</span>
+                <span className="sm:hidden">Alerts</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBackToStore}
+              className="h-9 px-3 rounded-lg border border-neutral-700 bg-neutral-800/70 hover:bg-neutral-800 text-xs font-semibold text-neutral-200 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Store className="w-3.5 h-3.5 text-[#E85D1A]" />
+              <span className="hidden sm:inline">View Storefront</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="h-9 px-3 rounded-lg bg-neutral-800 hover:bg-rose-950 hover:text-rose-300 text-xs font-semibold text-neutral-300 flex items-center gap-1.5 whitespace-nowrap transition"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="max-w-7xl mx-auto px-4 flex items-center gap-1 overflow-x-auto no-scrollbar border-t border-neutral-800/80">
+          {(
+            [
+              {
+                id: 'dashboard',
+                label: 'Overview & Master Order Lookup',
+                Icon: LayoutDashboard,
+              },
+              {
+                id: 'messages',
+                label:
+                  unreadChatCount > 0
+                    ? `Messages / Chats (${unreadChatCount})`
+                    : 'Messages / Chats',
+                Icon: MessageCircle,
+              },
+              {
+                id: 'branding',
+                label: 'White-Label Branding & Theme',
+                Icon: Palette,
+              },
+              {
+                id: 'api-integrations',
+                label: 'API Integrations',
+                Icon: KeyRound,
+              },
+              {
+                id: 'video-queue',
+                label: `Packing Video Queue (${pendingVideoSubOrders.length})`,
+                Icon: FileVideo,
+              },
+              {
+                id: 'orders',
+                label: `All Master Orders (${orders.length})`,
+                Icon: ShoppingBag,
+              },
+              {
+                id: 'commissions',
+                label: 'Commission & Payouts',
+                Icon: BadgeIndianRupee,
+              },
+              {
+                id: 'vendors',
+                label: `Agents / Vendors (${vendors.length})`,
+                Icon: Users,
+              },
+              {
+                id: 'products',
+                label: `Listings (${products.length})`,
+                Icon: Package,
+              },
+              {
+                id: 'stock',
+                label: 'Inventory Management',
+                Icon: Boxes,
+              },
+              {
+                id: 'analytics',
+                label: 'Analytics',
+                Icon: BarChart3,
+              },
+              {
+                id: 'notifications',
+                label: 'Notifications',
+                Icon: Megaphone,
+              },
+              {
+                id: 'logistics',
+                label: 'Logistics Partner Setup',
+                Icon: Truck,
+              },
+              {
+                id: 'settings',
+                label: 'WhatsApp, GST & Privacy',
+                Icon: ShieldCheck,
+              },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`px-3.5 py-3 text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 border-b-2 transition ${
+                  active
+                    ? 'border-[var(--brand-primary)] text-[var(--brand-primary)]'
+                    : 'border-transparent text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 pb-16">
+        {/* ==================== WHITE-LABEL BRANDING & THEME ENGINE ==================== */}
+        {activeTab === 'branding' && (
+          <WhiteLabelBrandingTab
+            onShowToast={onShowToast}
+            onSyncLegacySettings={async (nextBranding) => {
+              await onSaveSettings({
+                ...settings,
+                storeName: nextBranding.appName,
+                supportPhone: nextBranding.customLabels.supportPhone,
+                displayPhone: nextBranding.customLabels.supportPhone,
+                platformSupportPhone: nextBranding.customLabels.supportPhone,
+                platformEmail: nextBranding.customLabels.supportEmail,
+                whatsappNumber: nextBranding.customLabels.whatsappNumber,
+                location: nextBranding.customLabels.officeAddress,
+                address: nextBranding.customLabels.officeAddress,
+                platformAddress: nextBranding.customLabels.officeAddress,
+                themeSettings: {
+                  primaryColor: nextBranding.primaryColor,
+                  secondaryColor: nextBranding.secondaryColor,
+                  accentColor: nextBranding.accentColor,
+                  brandName: nextBranding.appName,
+                  logoUrl: nextBranding.logoUrl,
+                  contactPhone: nextBranding.customLabels.supportPhone,
+                },
+              });
+            }}
+          />
+        )}
+
+        {/* ==================== API INTEGRATIONS SETTINGS TAB ==================== */}
+        {activeTab === 'api-integrations' && (
+          <ApiIntegrationsTab onShowToast={onShowToast} />
+        )}
+
+        {/* ==================== TAB 1: OVERVIEW & MASTER ORDER LOOKUP ==================== */}
+        {activeTab === 'dashboard' && (
+          <div className="space-y-6">
+            {/* KPI Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {[
+                {
+                  label: 'Total Vendors',
+                  value: `${stats.activeVendors} / ${stats.totalVendors}`,
+                  sub: 'V001, V002, V003...',
+                  color: 'text-emerald-400',
+                },
+                {
+                  label: 'Master Orders',
+                  value: stats.totalMasterOrders,
+                  sub: `${stats.totalSubOrders} split sub-orders`,
+                  color: 'text-sky-400',
+                },
+                {
+                  label: 'Pending Video Queue',
+                  value: stats.pendingVideoApprovals,
+                  sub: 'Awaiting claim check',
+                  color: 'text-amber-400',
+                },
+                {
+                  label: 'Total B2B Revenue',
+                  value: formatRupees(stats.totalRevenue),
+                  sub: 'Gross B2B GMV',
+                  color: 'text-white',
+                },
+                {
+                  label: 'Advance Collected',
+                  value: formatRupees(stats.totalAdvanceCollected),
+                  sub: '2× Delivery Prepaid',
+                  color: 'text-emerald-400',
+                },
+                {
+                  label: 'Pending COD Balance',
+                  value: formatRupees(stats.totalPendingCod),
+                  sub: 'Collect on delivery',
+                  color: 'text-[#E85D1A]',
+                },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4"
+                >
+                  <p className="text-[11px] font-semibold text-neutral-400">
+                    {card.label}
+                  </p>
+                  <p
+                    className={`mt-1.5 text-lg sm:text-xl font-extrabold tabular-nums ${card.color}`}
+                  >
+                    {card.value}
+                  </p>
+                  <p className="mt-1 text-[10.5px] text-neutral-500">
+                    {card.sub}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Master Order Search & Split Sub-Order Inspector */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-[#E85D1A]" />
+                    <span>
+                      Master Order Lookup (e.g. OD0001 or OD0001-PR0001-V001)
+                    </span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Search any Master Order ID or Vendor Sub-Order ID to inspect
+                    all split vendor sub-orders, packing videos, and combined
+                    invoices.
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-80">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={masterOrderQuery}
+                    onChange={(e) => setMasterOrderQuery(e.target.value)}
+                    placeholder="Search OD0001, V001, customer..."
+                    className="w-full h-10 pl-10 pr-4 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A]"
+                  />
+                </div>
+              </div>
+
+              {masterLookupOrders.length === 0 ? (
+                <div className="py-10 text-center text-xs text-neutral-500">
+                  No orders yet. When a B2B order is placed from the storefront,
+                  <code className="text-amber-400 mx-1">OD0001</code> and its
+                  split vendor sub-orders will appear here.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {masterLookupOrders.map((order) => {
+                    const subOrders = order.subOrders || [];
+                    const adv =
+                      order.advancePayableNow ?? 2 * order.deliveryCharge;
+                    const cod =
+                      order.remainingCodBalance ??
+                      Math.max(0, order.grandTotal - adv);
+
+                    return (
+                      <div
+                        key={order.id}
+                        className="bg-neutral-950 border border-neutral-800 rounded-2xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-800 pb-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-base font-mono font-black text-white">
+                                {order.id}
+                              </span>
+                              <span className="text-xs font-mono text-neutral-400">
+                                {order.invoiceNumber}
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-950 text-indigo-300 border border-indigo-800">
+                                {subOrders.length} Split Sub-Order(s)
+                              </span>
+                            </div>
+                            <p className="text-xs text-neutral-400 mt-1">
+                              Buyer:{' '}
+                              <strong className="text-white">
+                                {order.customerName}
+                              </strong>{' '}
+                              (+91 {order.customerPhone}) ·{' '}
+                              {order.customerAddress}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="text-right mr-2">
+                              <p className="text-sm font-extrabold text-white">
+                                Total: {formatRupees(order.grandTotal)}
+                              </p>
+                              <p className="text-[11px] text-emerald-400 font-bold">
+                                Adv: {formatRupees(adv)} · COD:{' '}
+                                <span className="text-[#E85D1A]">
+                                  {formatRupees(cod)}
+                                </span>
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedInvoiceSubOrderId('master');
+                                setSelectedInvoiceOrder(order);
+                              }}
+                              className="h-9 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-white inline-flex items-center gap-1.5"
+                            >
+                              <Receipt className="w-3.5 h-3.5 text-[#E85D1A]" />
+                              <span>View Invoices</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const masterSnap =
+                                  buildMasterOrderCombinedSnapshot(
+                                    order,
+                                    settings
+                                  );
+                                generateInvoicePDF(
+                                  masterSnap,
+                                  `${order.id}-Master-Summary-Receipt.pdf`
+                                );
+                                onShowToast(
+                                  `Downloaded Master Summary Receipt PDF (${order.id})!`,
+                                  'success'
+                                );
+                              }}
+                              className="h-9 px-3 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-xs font-extrabold text-white inline-flex items-center gap-1.5"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Master Summary PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const msg = buildOrderWhatsAppMessage(
+                                  order,
+                                  settings
+                                );
+                                openExternalSafe(
+                                  buildWhatsAppUrl(order.customerPhone, msg)
+                                );
+                              }}
+                              className="h-9 px-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5" />
+                              <span>Send WhatsApp Alert</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Split Sub-Orders Table inside Master Order */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {subOrders.map((sub, subIdx) => {
+                            const subSnap = ensureSubOrderInvoiceSnapshot(
+                              sub,
+                              order,
+                              settings,
+                              subIdx + 1
+                            );
+                            return (
+                              <div
+                                key={sub.subOrderId}
+                                className="bg-neutral-900 border border-neutral-800 rounded-xl p-3 flex flex-col justify-between gap-2.5"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-xs font-mono font-black text-amber-400">
+                                        {sub.subOrderId}
+                                      </span>
+                                      <span className="text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-200">
+                                        {subSnap.invoiceNumber}
+                                      </span>
+                                      {sub.holdVideoForClaim && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">
+                                          Claim Hold Active
+                                        </span>
+                                      )}
+                                      {sub.videoAutoCleaned && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
+                                          Video Auto-Cleaned
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs font-bold text-white mt-0.5">
+                                      [{sub.vendorCode}] {sub.vendorName}
+                                    </p>
+                                    <p className="text-[11px] text-neutral-400">
+                                      {sub.items.length} SKU(s) · Subtotal:{' '}
+                                      {formatRupees(sub.subtotal)} · COD:{' '}
+                                      {formatRupees(sub.codBalanceToCollect)}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                                      sub.status === 'Ready for Dispatch' ||
+                                      sub.status === 'Delivered'
+                                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                        : sub.status ===
+                                          'Pending Video Approval'
+                                        ? 'bg-amber-950 text-amber-300 border border-amber-800'
+                                        : sub.status === 'Video Rejected'
+                                        ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                                        : 'bg-neutral-800 text-neutral-300'
+                                    }`}
+                                  >
+                                    {sub.status}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-800/80">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        generateInvoicePDF(subSnap);
+                                        onShowToast(
+                                          `Downloaded Vendor Invoice PDF (${subSnap.invoiceNumber})!`,
+                                          'success'
+                                        );
+                                      }}
+                                      className="h-7 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                    >
+                                      <Download className="w-3 h-3 text-[#E85D1A]" />
+                                      <span>{subSnap.invoiceNumber} PDF</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedInvoiceSubOrderId(
+                                          sub.subOrderId
+                                        );
+                                        setSelectedInvoiceOrder(order);
+                                      }}
+                                      className="h-7 px-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <Receipt className="w-3 h-3 text-amber-400" />
+                                      <span>View</span>
+                                    </button>
+                                    {sub.packingVideoUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setActiveTab('video-queue')
+                                        }
+                                        className="h-7 px-2.5 rounded-lg bg-amber-500/20 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1"
+                                      >
+                                        <Video className="w-3 h-3" />
+                                        <span>Review Video</span>
+                                      </button>
+                                    )}
+                                    {onToggleSubOrderClaimHold && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const nextHold =
+                                            !sub.holdVideoForClaim;
+                                          await onToggleSubOrderClaimHold(
+                                            order.id,
+                                            sub.subOrderId,
+                                            nextHold
+                                          );
+                                          onShowToast(
+                                            nextHold
+                                              ? `Video held for claim/dispute on ${sub.subOrderId} (protected from auto-delete).`
+                                              : `Claim hold removed on ${sub.subOrderId}.`,
+                                            'info'
+                                          );
+                                        }}
+                                        className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                                          sub.holdVideoForClaim
+                                            ? 'bg-rose-600 text-white'
+                                            : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                                        }`}
+                                      >
+                                        <ShieldAlert className="w-3 h-3" />
+                                        <span>
+                                          {sub.holdVideoForClaim
+                                            ? 'Video Held (Claim)'
+                                            : 'Hold Video (Claim)'}
+                                        </span>
+                                      </button>
+                                    )}
+                                    {sub.shippingLabelUnlocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSelectedShippingLabel({
+                                            subOrder: sub,
+                                            masterOrder: order,
+                                          })
+                                        }
+                                        className="h-7 px-2.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                      >
+                                        <Printer className="w-3 h-3" />
+                                        <span>Shipping Label</span>
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const msg =
+                                        buildVendorSubOrderWhatsAppAlert(
+                                          sub,
+                                          order,
+                                          settings
+                                        );
+                                      openExternalSafe(
+                                        buildWhatsAppUrl(
+                                          sub.vendorPhone ||
+                                            settings.whatsappNumber,
+                                          msg
+                                        )
+                                      );
+                                    }}
+                                    className="h-7 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-emerald-400 text-[11px] font-bold inline-flex items-center gap-1"
+                                  >
+                                    <WhatsAppIcon className="w-3 h-3" />
+                                    <span>Alert Vendor</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 2: PACKING VIDEO APPROVAL QUEUE (CLAIM PROTECTION) ==================== */}
+        {activeTab === 'video-queue' && (
+          <div className="space-y-4">
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <FileVideo className="w-5 h-5 text-amber-400" />
+                  <span>
+                    Packing Video Approval Queue (Claim Protection System)
+                  </span>
+                </h2>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Watch the vendor&apos;s uploaded packing video before unlocking
+                  their Shipping Label. Toggle{' '}
+                  <strong className="text-rose-300">
+                    Hold Video (Claim/Dispute)
+                  </strong>{' '}
+                  to protect any video from automatic retention cleanup.
+                </p>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-amber-950/80 border border-amber-800 text-amber-300 text-xs font-extrabold">
+                {pendingVideoSubOrders.length} Sub-Order(s) Pending Review
+              </span>
+            </div>
+
+            {allSubOrders.filter(
+              (x) => x.subOrder.packingVideoUrl || x.subOrder.videoAutoCleaned
+            ).length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-12 text-center space-y-2">
+                <Video className="w-10 h-10 text-neutral-600 mx-auto" />
+                <h3 className="text-sm font-bold text-white">
+                  No Packing Videos Uploaded Yet
+                </h3>
+                <p className="text-xs text-neutral-400 max-w-md mx-auto">
+                  When a vendor uploads a packing video in the Vendor Portal (
+                  <code>/vendor</code>), it will appear here with a built-in video
+                  player for Super Admin approval.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {allSubOrders
+                  .filter(
+                    (x) =>
+                      x.subOrder.packingVideoUrl || x.subOrder.videoAutoCleaned
+                  )
+                  .map(({ masterOrder, subOrder }) => {
+                    const noteVal =
+                      rejectionNotesMap[subOrder.subOrderId] || '';
+                    return (
+                      <div
+                        key={subOrder.subOrderId}
+                        className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-mono font-black text-amber-400">
+                                {subOrder.subOrderId}
+                              </span>
+                              {subOrder.holdVideoForClaim && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-950 text-rose-300 border border-rose-700">
+                                  Held for Claim/Dispute
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-bold text-white mt-0.5">
+                              Vendor: [{subOrder.vendorCode}]{' '}
+                              {subOrder.vendorName}
+                            </p>
+                            <p className="text-[11px] text-neutral-400">
+                              Buyer: {masterOrder.customerName} · Sub-Order:{' '}
+                              {formatRupees(subOrder.grandTotal)}
+                            </p>
+                          </div>
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                              subOrder.status === 'Pending Video Approval'
+                                ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                                : subOrder.status === 'Video Rejected'
+                                ? 'bg-rose-950 text-rose-300 border border-rose-700'
+                                : 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                            }`}
+                          >
+                            {subOrder.status}
+                          </span>
+                        </div>
+
+                        {/* Built-in HTML5 Video Player or Auto-Cleaned Notice */}
+                        {subOrder.videoAutoCleaned &&
+                        !subOrder.packingVideoUrl ? (
+                          <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 text-xs text-neutral-400 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <span>
+                              Packing video auto-cleaned after retention period
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="bg-black rounded-xl overflow-hidden border border-neutral-800">
+                            <video
+                              src={subOrder.packingVideoUrl}
+                              controls
+                              playsInline
+                              className="w-full max-h-60 object-contain bg-black"
+                            />
+                            <div className="px-3 py-1.5 bg-neutral-950 text-[11px] text-neutral-400 flex items-center justify-between">
+                              <span>Packing Video Proof</span>
+                              {subOrder.packingVideoUploadedAt && (
+                                <span>
+                                  Uploaded:{' '}
+                                  {new Date(
+                                    subOrder.packingVideoUploadedAt
+                                  ).toLocaleTimeString('en-IN')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Claim Protection Hold Toggle */}
+                        {onToggleSubOrderClaimHold && (
+                          <div className="flex items-center justify-between bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2">
+                            <div>
+                              <p className="text-xs font-bold text-white">
+                                Hold Video (Claim/Dispute)
+                              </p>
+                              <p className="text-[11px] text-neutral-400">
+                                Prevents automatic deletion after delivery
+                                retention window
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextHold = !subOrder.holdVideoForClaim;
+                                await onToggleSubOrderClaimHold(
+                                  masterOrder.id,
+                                  subOrder.subOrderId,
+                                  nextHold
+                                );
+                                onShowToast(
+                                  nextHold
+                                    ? `Claim hold enabled for ${subOrder.subOrderId}. Video will NOT be auto-deleted.`
+                                    : `Claim hold disabled for ${subOrder.subOrderId}.`,
+                                  'info'
+                                );
+                              }}
+                              className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 ${
+                                subOrder.holdVideoForClaim
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                              }`}
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              <span>
+                                {subOrder.holdVideoForClaim
+                                  ? 'Claim Hold ON'
+                                  : 'Hold Video'}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Packed Items Summary */}
+                        <div className="bg-neutral-950 rounded-xl p-2.5 text-xs space-y-1">
+                          {subOrder.items.map((it, idx) => {
+                            const isAvail = isOrderItemAvailable(it);
+                            return (
+                              <div
+                                key={`${subOrder.subOrderId}-${idx}`}
+                                className={`flex items-center justify-between gap-2 ${
+                                  isAvail ? 'text-neutral-300' : 'text-neutral-500'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <span className={isAvail ? '' : 'line-through'}>
+                                    {idx + 1}. {it.productName} ({it.variantLabel})
+                                  </span>
+                                  {!isAvail && (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-700/70 text-rose-300 text-[9.5px] font-bold">
+                                      Unavailable / Removed by Seller
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`font-bold shrink-0 ${
+                                    isAvail
+                                      ? 'text-white'
+                                      : 'line-through text-neutral-500'
+                                  }`}
+                                >
+                                  Qty: {it.qty}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Approval / Rejection Controls */}
+                        {subOrder.packingVideoUrl && (
+                          <div className="space-y-2 pt-1">
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!onApproveSubOrderVideo) return;
+                                  await onApproveSubOrderVideo(
+                                    masterOrder.id,
+                                    subOrder.subOrderId
+                                  );
+                                  onShowToast(
+                                    `Approved ${subOrder.subOrderId}! Shipping label unlocked for [${subOrder.vendorCode}].`,
+                                    'success'
+                                  );
+                                }}
+                                className="flex-1 h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>
+                                  Approve for Dispatch &amp; Unlock Label
+                                </span>
+                              </button>
+
+                              {subOrder.shippingLabelUnlocked && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedShippingLabel({
+                                      subOrder,
+                                      masterOrder,
+                                    })
+                                  }
+                                  className="h-10 px-3.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-bold flex items-center gap-1.5"
+                                >
+                                  <Printer className="w-4 h-4 text-[#E85D1A]" />
+                                  <span>View Label</span>
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={noteVal}
+                                onChange={(e) =>
+                                  setRejectionNotesMap((prev) => ({
+                                    ...prev,
+                                    [subOrder.subOrderId]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Reason for rejection (e.g. Box seal not visible)"
+                                className="flex-1 h-9 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!onRejectSubOrderVideo) return;
+                                  await onRejectSubOrderVideo(
+                                    masterOrder.id,
+                                    subOrder.subOrderId,
+                                    noteVal
+                                  );
+                                  onShowToast(
+                                    `Rejected video for ${subOrder.subOrderId}. Vendor requested to re-upload.`,
+                                    'info'
+                                  );
+                                }}
+                                className="h-9 px-3.5 rounded-xl bg-rose-950/90 hover:bg-rose-900 text-rose-200 border border-rose-800 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Reject &amp; Re-Upload</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 3: ALL MASTER ORDERS, SUB-ORDERS & RTO ==================== */}
+        {activeTab === 'orders' && (
+          <div className="space-y-4">
+            {/* Quick Orders vs RTO Filter Bar */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOrderStatusFilter('all')}
+                className={`h-9 px-3.5 rounded-xl text-xs font-bold transition ${
+                  orderStatusFilter === 'all'
+                    ? 'bg-white text-neutral-950'
+                    : 'bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white'
+                }`}
+              >
+                All Orders ({orders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderStatusFilter('rto')}
+                className={`h-9 px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
+                  orderStatusFilter === 'rto'
+                    ? 'bg-orange-600 text-white shadow-md shadow-orange-600/25'
+                    : 'bg-orange-950/60 border border-orange-800/70 text-orange-300 hover:bg-orange-950'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>RTO Orders ({rtoOrdersCount})</span>
+              </button>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Search OD0001, customer, phone..."
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A]"
+                  />
+                </div>
+                <select
+                  value={orderVendorFilter}
+                  onChange={(e) => setOrderVendorFilter(e.target.value)}
+                  className="h-10 px-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white"
+                >
+                  <option value="all">Filter by Vendor: All</option>
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      [{v.vendorCode}] {v.shopName}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={orderStatusFilter}
+                  onChange={(e) =>
+                    setOrderStatusFilter(
+                      e.target.value as 'all' | 'rto' | OrderStatus
+                    )
+                  }
+                  className="h-10 px-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white"
+                >
+                  <option value="all">Order Status: All</option>
+                  <option value="rto">RTO Orders Only</option>
+                  {ORDER_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExportOrdersCsv}
+                className="h-10 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Download className="w-4 h-4 text-[#E85D1A]" />
+                <span>Export B2B Orders (CSV)</span>
+              </button>
+            </div>
+
+            {filteredOrders.length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-10 text-center">
+                <p className="text-sm font-semibold text-neutral-400">
+                  {orderStatusFilter === 'rto'
+                    ? 'No RTO orders found.'
+                    : 'No orders yet.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredOrders.map((order) => {
+                  const adv =
+                    order.advancePayableNow ?? 2 * order.deliveryCharge;
+                  const cod =
+                    order.remainingCodBalance ??
+                    Math.max(0, order.grandTotal - adv);
+                  const masterIsRto = isRtoStatus(order.orderStatus);
+
+                  return (
+                    <div
+                      key={order.orderId}
+                      className={`bg-neutral-900 border rounded-2xl p-4 space-y-3 ${
+                        masterIsRto
+                          ? 'border-orange-700/70'
+                          : 'border-neutral-800'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-mono font-extrabold text-white">
+                              {order.orderId}
+                            </span>
+                            {masterIsRto && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-gradient-to-r from-red-600 to-orange-600 text-white inline-flex items-center gap-1">
+                                <RotateCcw className="w-2.5 h-2.5" />
+                                {order.orderStatus}
+                              </span>
+                            )}
+                            <span className="text-xs text-neutral-400">
+                              {order.createdAt}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-neutral-800 text-neutral-300">
+                              {order.paymentMode}
+                            </span>
+                          </div>
+                          <p className="text-xs text-neutral-300 mt-1">
+                            <strong>{order.customerName}</strong> · +91{' '}
+                            {order.phone} · {order.address}
+                          </p>
+                          {order.rtoReason && (
+                            <p className="text-[11px] text-orange-300 font-semibold mt-1">
+                              RTO Reason: {order.rtoReason}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="text-right mr-2">
+                            <span className="text-base font-extrabold text-white tabular-nums block">
+                              {formatRupees(order.grandTotal)}
+                            </span>
+                            <span className="text-[11px] text-emerald-400 font-bold">
+                              Adv: {formatRupees(adv)} · COD:{' '}
+                              {formatRupees(cod)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedInvoiceSubOrderId('master');
+                              setSelectedInvoiceOrder(order);
+                            }}
+                            className="h-9 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-white inline-flex items-center gap-1.5"
+                          >
+                            <Receipt className="w-3.5 h-3.5 text-[#E85D1A]" />
+                            <span>View Invoices</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const masterSnap =
+                                buildMasterOrderCombinedSnapshot(
+                                  order,
+                                  settings
+                                );
+                              generateInvoicePDF(
+                                masterSnap,
+                                `${order.id}-Master-Summary-Receipt.pdf`
+                              );
+                              onShowToast(
+                                `Downloaded Master Summary PDF (${order.id})!`,
+                                'success'
+                              );
+                            }}
+                            className="h-9 px-3 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-xs font-extrabold text-white inline-flex items-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Master PDF</span>
+                          </button>
+                          <select
+                            value={order.orderStatus}
+                            onChange={async (e) => {
+                              const next = e.target.value as OrderStatus;
+                              if (isRtoStatus(next)) {
+                                setRtoReasonPreset(RTO_REASON_PRESETS[0]);
+                                setRtoCustomReason(order.rtoReason || '');
+                                setRtoPromptTarget({
+                                  kind: 'master',
+                                  orderId: order.orderId,
+                                  nextStatus: next,
+                                });
+                                return;
+                              }
+                              await onUpdateOrderStatus(order.orderId, next);
+                              onShowToast(
+                                `Master Order ${order.orderId} marked ${next}`,
+                                'success'
+                              );
+                            }}
+                            className="h-9 px-3 rounded-xl bg-neutral-950 border border-neutral-700 text-xs font-bold text-white"
+                          >
+                            {ORDER_STATUSES.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+
+                          {order.orderStatus === 'RTO Received' &&
+                            onRestockMasterOrder && (
+                              <button
+                                type="button"
+                                disabled={
+                                  Boolean(order.isRestocked) ||
+                                  restockingKey === order.orderId
+                                }
+                                onClick={async () => {
+                                  setRestockingKey(order.orderId);
+                                  try {
+                                    const res = await onRestockMasterOrder(
+                                      order.orderId
+                                    );
+                                    onShowToast(
+                                      res.alreadyRestocked
+                                        ? `Order ${order.orderId} is already restocked.`
+                                        : `Restocked ${res.restockedUnits} unit(s) back to inventory!`,
+                                      'success'
+                                    );
+                                  } catch {
+                                    onShowToast(
+                                      'Could not restock inventory.',
+                                      'error'
+                                    );
+                                  } finally {
+                                    setRestockingKey(null);
+                                  }
+                                }}
+                                className={`h-9 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 ${
+                                  order.isRestocked
+                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800 cursor-default'
+                                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                }`}
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>
+                                  {order.isRestocked
+                                    ? 'Inventory Restocked ✓'
+                                    : restockingKey === order.orderId
+                                    ? 'Restocking...'
+                                    : 'Restock Inventory'}
+                                </span>
+                              </button>
+                            )}
+                        </div>
+                      </div>
+
+                      {/* Sub-Orders List */}
+                      {order.subOrders && order.subOrders.length > 0 && (
+                        <div className="space-y-2 pt-2 border-t border-neutral-800">
+                          {order.subOrders.map((sub, subIdx) => {
+                            const subSnap = ensureSubOrderInvoiceSnapshot(
+                              sub,
+                              order,
+                              settings,
+                              subIdx + 1
+                            );
+                            const subIsRto = isRtoStatus(sub.status);
+                            return (
+                              <div
+                                key={sub.subOrderId}
+                                className={`bg-neutral-950 border rounded-xl p-3 space-y-2 ${
+                                  subIsRto
+                                    ? 'border-orange-700/70'
+                                    : 'border-neutral-800'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="text-xs font-mono font-black text-amber-400">
+                                      {sub.subOrderId}
+                                    </span>
+                                    <span className="text-[11px] font-mono font-bold text-neutral-300 ml-2">
+                                      ({subSnap.invoiceNumber})
+                                    </span>
+                                    <span className="text-xs font-bold text-white ml-2">
+                                      [{sub.vendorCode}] {sub.vendorName}
+                                    </span>
+                                    {subIsRto && (
+                                      <span className="ml-2 px-1.5 py-0.5 rounded bg-orange-600 text-white text-[10px] font-black uppercase">
+                                        {sub.status}
+                                      </span>
+                                    )}
+                                    {sub.status === 'Cancelled' && (
+                                      <span className="ml-2 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black uppercase">
+                                        {sub.cancellationReason || 'Cancelled'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-bold text-neutral-300">
+                                      Selling Total: {formatRupees(sub.grandTotal)} ·
+                                      Vendor Base:{' '}
+                                      {formatRupees(getSubOrderVendorBaseTotal(sub))} ·
+                                      COD: {formatRupees(sub.codBalanceToCollect)}
+                                    </span>
+                                    {onUpdateSubOrderStatus && (
+                                      <select
+                                        value={sub.status}
+                                        onChange={async (e) => {
+                                          const next = e.target
+                                            .value as SubOrderStatus;
+                                          if (isRtoStatus(next)) {
+                                            setRtoReasonPreset(
+                                              RTO_REASON_PRESETS[0]
+                                            );
+                                            setRtoCustomReason(
+                                              sub.rtoReason || ''
+                                            );
+                                            setRtoPromptTarget({
+                                              kind: 'sub',
+                                              masterOrderId: order.orderId,
+                                              subOrderId: sub.subOrderId,
+                                              nextStatus: next,
+                                            });
+                                            return;
+                                          }
+                                          await onUpdateSubOrderStatus(
+                                            order.orderId,
+                                            sub.subOrderId,
+                                            next
+                                          );
+                                          onShowToast(
+                                            `Sub-Order ${sub.subOrderId} marked ${next}`,
+                                            'success'
+                                          );
+                                        }}
+                                        className="h-7 px-2 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-bold text-white"
+                                      >
+                                        {SUB_ORDER_STATUSES.map((st) => (
+                                          <option key={st} value={st}>
+                                            {st}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    {sub.status === 'RTO Received' &&
+                                      onRestockSubOrder && (
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            Boolean(sub.isRestocked) ||
+                                            restockingKey === sub.subOrderId
+                                          }
+                                          onClick={async () => {
+                                            setRestockingKey(sub.subOrderId);
+                                            try {
+                                              const res =
+                                                await onRestockSubOrder(
+                                                  order.orderId,
+                                                  sub.subOrderId
+                                                );
+                                              onShowToast(
+                                                res.alreadyRestocked
+                                                  ? `Sub-Order ${sub.subOrderId} already restocked.`
+                                                  : `Restocked ${res.restockedUnits} unit(s) for ${sub.subOrderId}!`,
+                                                'success'
+                                              );
+                                            } catch {
+                                              onShowToast(
+                                                'Could not restock sub-order items.',
+                                                'error'
+                                              );
+                                            } finally {
+                                              setRestockingKey(null);
+                                            }
+                                          }}
+                                          className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 ${
+                                            sub.isRestocked
+                                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800 cursor-default'
+                                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                          }`}
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                          <span>
+                                            {sub.isRestocked
+                                              ? 'Restocked ✓'
+                                              : restockingKey === sub.subOrderId
+                                              ? 'Restocking...'
+                                              : 'Restock Inventory'}
+                                          </span>
+                                        </button>
+                                      )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        generateInvoicePDF(subSnap);
+                                        onShowToast(
+                                          `Downloaded Buyer Tax Invoice PDF (${subSnap.invoiceNumber})!`,
+                                          'success'
+                                        );
+                                      }}
+                                      className="h-7 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                    >
+                                      <Download className="w-3 h-3 text-[#E85D1A]" />
+                                      <span>Buyer Tax Invoice</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        generatePickupChallanPDF({
+                                          subOrder: sub,
+                                          masterOrder: order,
+                                          settings: {
+                                            ...settings,
+                                            courierPartners:
+                                              courierPartners.length > 0
+                                                ? courierPartners
+                                                : settings.courierPartners,
+                                          },
+                                          numBoxes:
+                                            courierDrafts[sub.subOrderId]
+                                              ?.numBoxes ??
+                                            sub.numBoxes ??
+                                            1,
+                                          priceMode: 'selling',
+                                        });
+                                        onShowToast(
+                                          `Downloaded Pickup Challan PDF (${sub.subOrderId})!`,
+                                          'success'
+                                        );
+                                      }}
+                                      className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>Pickup Challan</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const vObj = vendors.find(
+                                          (v) =>
+                                            v.id === sub.vendorId ||
+                                            v.vendorId === sub.vendorId
+                                        );
+                                        generateInvoiceToVendorPDF({
+                                          subOrder: sub,
+                                          masterOrder: order,
+                                          settings,
+                                          vendorGstin: vObj?.gstin,
+                                        });
+                                        onShowToast(
+                                          `Downloaded Invoice to Vendor PDF (${sub.subOrderId})!`,
+                                          'success'
+                                        );
+                                      }}
+                                      className="h-7 px-2.5 rounded-lg bg-indigo-900/80 hover:bg-indigo-800 text-indigo-200 text-[11px] font-bold inline-flex items-center gap-1"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>Invoice to Vendor</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        generateAwbShippingLabelPDF({
+                                          subOrder: sub,
+                                          masterOrder: order,
+                                          settings,
+                                          courierPartners:
+                                            courierPartners.length > 0
+                                              ? courierPartners
+                                              : settings.courierPartners,
+                                        });
+                                        onShowToast(
+                                          `Downloaded AWB Label PDF (${sub.subOrderId})!`,
+                                          'success'
+                                        );
+                                      }}
+                                      className="h-7 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                                    >
+                                      <Printer className="w-3 h-3" />
+                                      <span>AWB Label PDF</span>
+                                    </button>
+                                    {onToggleSubOrderClaimHold && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const nextHold =
+                                            !sub.holdVideoForClaim;
+                                          await onToggleSubOrderClaimHold(
+                                            order.id,
+                                            sub.subOrderId,
+                                            nextHold
+                                          );
+                                          onShowToast(
+                                            nextHold
+                                              ? `Claim hold enabled for ${sub.subOrderId}`
+                                              : `Claim hold disabled for ${sub.subOrderId}`,
+                                            'info'
+                                          );
+                                        }}
+                                        className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                                          sub.holdVideoForClaim
+                                            ? 'bg-rose-600 text-white'
+                                            : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                                        }`}
+                                      >
+                                        <ShieldAlert className="w-3 h-3" />
+                                        <span>
+                                          {sub.holdVideoForClaim
+                                            ? 'Held for Claim'
+                                            : 'Hold Video (Claim)'}
+                                        </span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedShippingLabel({
+                                          subOrder: sub,
+                                          masterOrder: order,
+                                        })
+                                      }
+                                      className="h-7 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      <span>Preview AWB</span>
+                                    </button>
+                                  </div>
+                                </div>
+                                {/* Sub-Order Item Availability Breakdown */}
+                                {Array.isArray(sub.items) && sub.items.length > 0 && (
+                                  <div className="bg-neutral-900/70 border border-neutral-800/80 rounded-lg p-2 space-y-1 text-[11px]">
+                                    {sub.items.map((it, itIdx) => {
+                                      const avail = isOrderItemAvailable(it);
+                                      const qty = Math.max(
+                                        1,
+                                        Number(it.qty || it.quantity || 1)
+                                      );
+                                      const sellingLine = Number(
+                                        it.total ??
+                                          it.subtotal ??
+                                          (it.sellingPrice ??
+                                            it.unitPrice ??
+                                            it.price ??
+                                            0) * qty
+                                      );
+                                      return (
+                                        <div
+                                          key={`${sub.subOrderId}-it-${itIdx}`}
+                                          className={`flex flex-wrap items-center justify-between gap-2 ${
+                                            avail
+                                              ? 'text-neutral-200'
+                                              : 'text-neutral-500'
+                                          }`}
+                                        >
+                                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            <span
+                                              className={
+                                                avail ? 'font-semibold' : 'line-through'
+                                              }
+                                            >
+                                              {itIdx + 1}. {it.productName} (
+                                              {it.variantLabel || it.unit}) × {qty}
+                                            </span>
+                                            {!avail && (
+                                              <span className="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-700/80 text-rose-300 text-[9.5px] font-extrabold">
+                                                Unavailable / Removed by Seller
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span className="font-mono font-bold shrink-0">
+                                            {avail ? (
+                                              formatRupees(sellingLine)
+                                            ) : (
+                                              <>
+                                                <span className="line-through mr-1.5 text-neutral-600">
+                                                  {formatRupees(sellingLine)}
+                                                </span>
+                                                <span className="text-rose-400">
+                                                  ₹0
+                                                </span>
+                                              </>
+                                            )}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                {onUpdateOrderCourier && (
+                                  <div className="pt-2 border-t border-neutral-800/80 flex flex-wrap items-center gap-2">
+                                    <span className="text-[10px] font-bold uppercase text-neutral-400 inline-flex items-center gap-1">
+                                      <Truck className="w-3 h-3 text-sky-400" />
+                                      Courier / AWB:
+                                    </span>
+                                    {courierPartners.length > 0 && (
+                                      <select
+                                        value={
+                                          courierPartners.find(
+                                            (cp) =>
+                                              cp.name.toLowerCase() ===
+                                              (
+                                                courierDrafts[sub.subOrderId]
+                                                  ?.courierName ??
+                                                sub.courierName ??
+                                                sub.logisticsPartner ??
+                                                ''
+                                              ).toLowerCase()
+                                          )?.id || ''
+                                        }
+                                        onChange={(e) => {
+                                          const picked = courierPartners.find(
+                                            (cp) => cp.id === e.target.value
+                                          );
+                                          if (!picked) return;
+                                          setCourierDrafts((prev) => ({
+                                            ...prev,
+                                            [sub.subOrderId]: {
+                                              courierName: picked.name,
+                                              courierLogoUrl: picked.logoUrl,
+                                              awbNumber:
+                                                prev[sub.subOrderId]
+                                                  ?.awbNumber ??
+                                                sub.awbNumber ??
+                                                sub.awbCode ??
+                                                '',
+                                              numBoxes:
+                                                prev[sub.subOrderId]
+                                                  ?.numBoxes ??
+                                                sub.numBoxes ??
+                                                1,
+                                            },
+                                          }));
+                                        }}
+                                        className="h-7 px-2 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-bold text-sky-300"
+                                      >
+                                        <option value="">
+                                          Select Partner...
+                                        </option>
+                                        {courierPartners.map((cp) => (
+                                          <option key={cp.id} value={cp.id}>
+                                            {cp.name} ({cp.code})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    <input
+                                      type="text"
+                                      value={
+                                        courierDrafts[sub.subOrderId]
+                                          ?.courierName ??
+                                        sub.courierName ??
+                                        sub.logisticsPartner ??
+                                        ''
+                                      }
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        const matched = courierPartners.find(
+                                          (cp) =>
+                                            cp.name.toLowerCase() ===
+                                              val.trim().toLowerCase() ||
+                                            cp.code.toLowerCase() ===
+                                              val.trim().toLowerCase()
+                                        );
+                                        setCourierDrafts((prev) => ({
+                                          ...prev,
+                                          [sub.subOrderId]: {
+                                            courierName: val,
+                                            courierLogoUrl:
+                                              matched?.logoUrl ??
+                                              prev[sub.subOrderId]
+                                                ?.courierLogoUrl ??
+                                              sub.courierLogoUrl ??
+                                              '',
+                                            awbNumber:
+                                              prev[sub.subOrderId]?.awbNumber ??
+                                              sub.awbNumber ??
+                                              sub.awbCode ??
+                                              '',
+                                            numBoxes:
+                                              prev[sub.subOrderId]?.numBoxes ??
+                                              sub.numBoxes ??
+                                              1,
+                                          },
+                                        }));
+                                      }}
+                                      placeholder="Courier Name"
+                                      className="h-7 px-2.5 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] text-white w-36"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={
+                                        courierDrafts[sub.subOrderId]
+                                          ?.awbNumber ??
+                                        sub.awbNumber ??
+                                        sub.awbCode ??
+                                        ''
+                                      }
+                                      onChange={(e) =>
+                                        setCourierDrafts((prev) => ({
+                                          ...prev,
+                                          [sub.subOrderId]: {
+                                            courierName:
+                                              prev[sub.subOrderId]
+                                                ?.courierName ??
+                                              sub.courierName ??
+                                              sub.logisticsPartner ??
+                                              '',
+                                            courierLogoUrl:
+                                              prev[sub.subOrderId]
+                                                ?.courierLogoUrl ??
+                                              sub.courierLogoUrl ??
+                                              '',
+                                            awbNumber: e.target.value,
+                                            numBoxes:
+                                              prev[sub.subOrderId]?.numBoxes ??
+                                              sub.numBoxes ??
+                                              1,
+                                          },
+                                        }))
+                                      }
+                                      placeholder="AWB / Tracking No."
+                                      className="h-7 px-2.5 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-mono text-white w-40"
+                                    />
+                                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-neutral-400">
+                                      <span>Boxes:</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={999}
+                                        value={
+                                          courierDrafts[sub.subOrderId]
+                                            ?.numBoxes ??
+                                          sub.numBoxes ??
+                                          1
+                                        }
+                                        onChange={(e) =>
+                                          setCourierDrafts((prev) => ({
+                                            ...prev,
+                                            [sub.subOrderId]: {
+                                              courierName:
+                                                prev[sub.subOrderId]
+                                                  ?.courierName ??
+                                                sub.courierName ??
+                                                sub.logisticsPartner ??
+                                                '',
+                                              courierLogoUrl:
+                                                prev[sub.subOrderId]
+                                                  ?.courierLogoUrl ??
+                                                sub.courierLogoUrl ??
+                                                '',
+                                              awbNumber:
+                                                prev[sub.subOrderId]
+                                                  ?.awbNumber ??
+                                                sub.awbNumber ??
+                                                sub.awbCode ??
+                                                '',
+                                              numBoxes: Math.max(
+                                                1,
+                                                Number(e.target.value) || 1
+                                              ),
+                                            },
+                                          }))
+                                        }
+                                        className="h-7 w-14 px-2 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-mono text-white text-center"
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        savingCourierKey === sub.subOrderId
+                                      }
+                                      onClick={async () => {
+                                        const draft = courierDrafts[
+                                          sub.subOrderId
+                                        ] || {
+                                          courierName:
+                                            sub.courierName ||
+                                            sub.logisticsPartner ||
+                                            '',
+                                          courierLogoUrl:
+                                            sub.courierLogoUrl || '',
+                                          awbNumber:
+                                            sub.awbNumber || sub.awbCode || '',
+                                          numBoxes: sub.numBoxes || 1,
+                                        };
+                                        const matchedCp = courierPartners.find(
+                                          (cp) =>
+                                            cp.name.toLowerCase() ===
+                                              draft.courierName
+                                                .trim()
+                                                .toLowerCase() ||
+                                            cp.code.toLowerCase() ===
+                                              draft.courierName
+                                                .trim()
+                                                .toLowerCase()
+                                        );
+                                        setSavingCourierKey(sub.subOrderId);
+                                        try {
+                                          await onUpdateOrderCourier({
+                                            masterOrderId: order.orderId,
+                                            subOrderId: sub.subOrderId,
+                                            courierName: draft.courierName,
+                                            courierLogoUrl:
+                                              draft.courierLogoUrl ||
+                                              matchedCp?.logoUrl ||
+                                              '',
+                                            awbNumber: draft.awbNumber,
+                                            numBoxes: draft.numBoxes || 1,
+                                          });
+                                          onShowToast(
+                                            `Saved Courier, Logo, AWB & Boxes for ${sub.subOrderId}`,
+                                            'success'
+                                          );
+                                        } catch {
+                                          onShowToast(
+                                            'Could not save Courier / AWB details.',
+                                            'error'
+                                          );
+                                        } finally {
+                                          setSavingCourierKey(null);
+                                        }
+                                      }}
+                                      className="h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-[11px] font-bold"
+                                    >
+                                      {savingCourierKey === sub.subOrderId
+                                        ? 'Saving...'
+                                        : 'Save AWB'}
+                                    </button>
+                                  </div>
+                                )}
+                                {sub.videoAutoCleaned && (
+                                  <p className="text-[11px] text-neutral-400">
+                                    Packing video auto-cleaned after retention
+                                    period
+                                  </p>
+                                )}
+                                <OrderTrackingTimeline
+                                  status={sub.status}
+                                  awbCode={sub.awbCode}
+                                  logisticsPartner={sub.logisticsPartner}
+                                  rejectionNote={sub.videoRejectionNote}
+                                  rtoReason={sub.rtoReason}
+                                  compact
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 3B: COMMISSION & VENDOR PAYOUTS LEDGER ==================== */}
+        {activeTab === 'commissions' && (
+          <CommissionPayoutsTab
+            vendors={vendors}
+            orders={orders}
+            products={products}
+            categories={categories}
+            payouts={payouts}
+            settings={settings}
+            onSaveSettings={onSaveSettings}
+            onRecordPayout={async (input) => {
+              if (!onRecordPayout) {
+                throw new Error('Payout recording is not configured.');
+              }
+              await onRecordPayout(input);
+            }}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {/* ==================== TAB 4: VENDOR MANAGEMENT (V001, V002...) ==================== */}
+        {activeTab === 'vendors' && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={vendorSearch}
+                  onChange={(e) => setVendorSearch(e.target.value)}
+                  placeholder="Search by Vendor Code (V001), shop, owner..."
+                  className="w-full h-10 pl-10 pr-4 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A]"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={openCreateVendor}
+                className="h-10 px-4 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-orange-600/20 shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Vendor ({getNextVendorCode(vendors)})</span>
+              </button>
+            </div>
+
+            {filteredVendors.length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-10 text-center space-y-2">
+                <Users className="w-10 h-10 text-neutral-600 mx-auto" />
+                <h3 className="text-sm font-bold text-white">
+                  No vendors added yet
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Click &ldquo;Create Vendor ({getNextVendorCode(vendors)})&rdquo;
+                  above to onboard your first verified agent / partner.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredVendors.map((v) => {
+                  const vRev = vendorRevenueMap.get(v.id) || {
+                    sales: 0,
+                    commission: 0,
+                    subOrdersCount: 0,
+                  };
+                  const vProdCount = products.filter(
+                    (p) => p.vendorId === v.id
+                  ).length;
+
+                  return (
+                    <div
+                      key={v.id}
+                      className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 flex flex-col justify-between gap-4"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-mono text-xs font-black">
+                              {v.vendorCode}
+                            </span>
+                            <h3 className="text-sm font-extrabold text-white truncate">
+                              {v.shopName}
+                            </h3>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                v.isActive
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                  : 'bg-rose-950 text-rose-300 border border-rose-800'
+                              }`}
+                            >
+                              {v.isActive ? 'Approved & Active' : 'Suspended'}
+                            </span>
+                            {(() => {
+                              const comm = resolveEffectiveCommissionRate({
+                                vendor: v,
+                                settings,
+                              });
+                              return (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-orange-950/90 text-orange-300 border border-orange-800/70 inline-flex items-center gap-1">
+                                  <Percent className="w-2.5 h-2.5" />
+                                  {comm.rate}% Comm.
+                                </span>
+                              );
+                            })()}
+                            {(() => {
+                              const resolvedMode = resolveVendorDispatchMode(
+                                v,
+                                settings
+                              );
+                              const meta = DISPATCH_MODE_META[resolvedMode];
+                              const isCustom = Boolean(v.dispatchMode);
+                              return (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border inline-flex items-center gap-1 ${meta.badgeClass}`}
+                                  title={meta.description}
+                                >
+                                  <ShieldCheck className="w-2.5 h-2.5" />
+                                  {isCustom
+                                    ? meta.shortLabel
+                                    : `Global · ${meta.shortLabel}`}
+                                </span>
+                              );
+                            })()}
+                          </div>
+                          <p className="text-xs text-neutral-400 mt-1">
+                            Owner:{' '}
+                            <strong className="text-neutral-200">
+                              {v.ownerName}
+                            </strong>{' '}
+                            · PIN: {v.pickupPincode || '110001'}
+                          </p>
+                          <p className="text-xs text-neutral-400 mt-0.5">
+                            WhatsApp Alert: +{v.whatsappNumber || v.phone}
+                            {v.gstin ? ` · GSTIN: ${v.gstin}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <p className="text-[11px] text-neutral-400">
+                            {vProdCount} Products · {vRev.subOrdersCount}{' '}
+                            Sub-Orders
+                          </p>
+                          <p className="text-sm font-extrabold text-emerald-400 tabular-nums mt-0.5">
+                            {formatRupees(vRev.sales)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="bg-neutral-950 border border-neutral-800/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="truncate">
+                          <span className="text-neutral-500">Login Phone: </span>
+                          <span className="font-mono text-neutral-200">
+                            {v.phone}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCredentials(v)}
+                            className="px-2 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Copy</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openExternalSafe(
+                                buildWhatsAppUrl(
+                                  v.whatsappNumber || v.phone,
+                                  buildVendorInviteText(v)
+                                )
+                              )
+                            }
+                            className="px-2 py-1 rounded-lg bg-[#25D366]/20 hover:bg-[#25D366]/30 text-[#25D366] text-[11px] font-bold flex items-center gap-1"
+                          >
+                            <WhatsAppIcon className="w-3 h-3" />
+                            <span>Send Invite</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditVendor(v)}
+                          className="h-8 px-3 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-semibold text-neutral-200 flex items-center gap-1.5"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetPwVendor(v);
+                            setNewResetPw(generateStrongPassword());
+                          }}
+                          className="h-8 px-3 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-semibold text-neutral-200 flex items-center gap-1.5"
+                        >
+                          <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Reset Password</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextState = !v.isActive;
+                            await onUpdateVendor(v.id, {
+                              isActive: nextState,
+                              status: nextState ? 'approved' : 'blocked',
+                            });
+                            onShowToast(
+                              nextState
+                                ? `Activated [${v.vendorCode}] ${v.shopName}`
+                                : `Suspended [${v.vendorCode}] ${v.shopName}`,
+                              'info'
+                            );
+                          }}
+                          className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                            v.isActive
+                              ? 'bg-amber-950/80 hover:bg-amber-900/80 text-amber-300 border border-amber-800/60'
+                              : 'bg-emerald-950/80 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-800/60'
+                          }`}
+                        >
+                          {v.isActive ? (
+                            <>
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Suspend</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Activate</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteVendor(v)}
+                          className="h-8 px-2.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 text-xs font-semibold flex items-center gap-1 ml-auto"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 5: ALL PRODUCTS & VARIANTS ==================== */}
+        {activeTab === 'products' && (
+          <div className="space-y-4">
+            {/* OLX-Style User Listing Master Toggle + 1-Click Demo Cleanup Bar */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={branding.allowUserListings}
+                  onClick={async () => {
+                    const nextAllowed = !branding.allowUserListings;
+                    await saveBranding({
+                      ...branding,
+                      allowUserListings: nextAllowed,
+                      publicApiConfig: {
+                        ...branding.publicApiConfig,
+                        allowUserListings: nextAllowed,
+                      },
+                    });
+                    onShowToast(
+                      nextAllowed
+                        ? 'OLX-Style User Listings enabled (+ Post Property visible to users).'
+                        : 'User Listings disabled (Only Admin & Agents can post properties).',
+                      'success'
+                    );
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    branding.allowUserListings
+                      ? 'bg-emerald-500'
+                      : 'bg-neutral-700'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
+                      branding.allowUserListings
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+                <div>
+                  <p className="text-xs font-extrabold text-white">
+                    Allow Normal Users to Post Properties (OLX-Style Mode):{' '}
+                    <span
+                      className={
+                        branding.allowUserListings
+                          ? 'text-emerald-400'
+                          : 'text-neutral-400'
+                      }
+                    >
+                      {branding.allowUserListings ? 'ON' : 'OFF'}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-neutral-400">
+                    Exclusive Delete Authority: Only Super Admin can permanently
+                    delete properties or users.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={clearingDemoListings}
+                onClick={async () => {
+                  setClearingDemoListings(true);
+                  try {
+                    const res = await marketplaceService.clearDemoProperties();
+                    onShowToast(
+                      `Cleared all demo listings (${res.clearedCount} sample listings removed).`,
+                      'success'
+                    );
+                  } catch {
+                    onShowToast('Could not clear demo listings.', 'error');
+                  } finally {
+                    setClearingDemoListings(false);
+                  }
+                }}
+                className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                {clearingDemoListings ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>Clear All Demo Listings</span>
+              </button>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 flex-1">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={prodSearch}
+                    onChange={(e) => setProdSearch(e.target.value)}
+                    placeholder="Search title or vendor code..."
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A]"
+                  />
+                </div>
+
+                <select
+                  value={prodVendorFilter}
+                  onChange={(e) => setProdVendorFilter(e.target.value)}
+                  className="h-10 px-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white"
+                >
+                  <option value="all">All Vendors / Owners</option>
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      [{v.vendorCode}] {v.shopName}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={prodCategoryFilter}
+                  onChange={(e) => setProdCategoryFilter(e.target.value)}
+                  className="h-10 px-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white"
+                >
+                  <option value="all">All Categories</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={prodApprovalFilter}
+                  onChange={(e) =>
+                    setProdApprovalFilter(
+                      e.target.value as 'all' | ApprovalStatus
+                    )
+                  }
+                  className="h-10 px-3 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white"
+                >
+                  <option value="all">All Approval States</option>
+                  <option value="approved">Approved</option>
+                  <option value="pending">Pending Approval</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={openCreateProduct}
+                className="h-10 px-4 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Property</span>
+              </button>
+            </div>
+
+            {filteredProducts.length === 0 ? (
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-10 text-center space-y-2">
+                <Package className="w-10 h-10 text-neutral-600 mx-auto" />
+                <h3 className="text-sm font-bold text-white">
+                  No products available yet
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  Add products here or from any registered vendor account in the
+                  Vendor Portal.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {filteredProducts.map((p) => {
+                  const vBase =
+                    typeof p.vendorPrice === 'number' && p.vendorPrice > 0
+                      ? p.vendorPrice
+                      : p.price;
+                  const sPrice =
+                    typeof p.sellingPrice === 'number' && p.sellingPrice > 0
+                      ? p.sellingPrice
+                      : p.price;
+                  const marginAmt = sPrice - vBase;
+                  const marginPct =
+                    vBase > 0 ? Math.round((marginAmt / vBase) * 100) : 0;
+
+                  return (
+                    <div
+                      key={p.id}
+                      className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5 flex gap-3.5"
+                    >
+                      <div className="w-16 h-16 rounded-xl bg-neutral-800 p-1.5 shrink-0">
+                        <ProductImage
+                          imageUrl={p.imageUrl}
+                          artworkKey={p.artworkKey}
+                          alt={p.name}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3 className="text-xs sm:text-sm font-bold text-white line-clamp-1">
+                              {p.name}
+                            </h3>
+                            <p className="text-[11px] text-neutral-400 truncate">
+                              Vendor:{' '}
+                              <strong className="text-amber-400">
+                                [{p.vendorCode || 'V001'}] {p.vendorName}
+                              </strong>{' '}
+                              · {p.variants?.length || 1} Variant(s) · Stock:{' '}
+                              <strong className="text-white">{p.stock}</strong>
+                            </p>
+                          </div>
+                          <span className="text-xs font-extrabold text-[#E85D1A] shrink-0">
+                            Selling: ₹{sPrice}
+                          </span>
+                        </div>
+
+                        {/* Dual Pricing & Admin Margin Badge Row */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                          <span className="px-2 py-0.5 rounded bg-neutral-800 text-neutral-300 font-semibold">
+                            Vendor Base: <strong className="text-white">₹{vBase}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-orange-950/60 border border-orange-800/60 text-orange-300 font-semibold">
+                            Customer Selling: <strong className="text-[#E85D1A]">₹{sPrice}</strong>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-bold ${
+                              marginAmt > 0
+                                ? 'bg-emerald-950/70 border border-emerald-800/60 text-emerald-300'
+                                : 'bg-neutral-800 text-neutral-400'
+                            }`}
+                          >
+                            Margin: {marginAmt >= 0 ? `+₹${marginAmt}` : `-₹${Math.abs(marginAmt)}`} ({marginPct}%)
+                          </span>
+                          {p.hsnCode && (
+                            <span className="px-2 py-0.5 rounded bg-neutral-800 text-neutral-400 font-mono">
+                              HSN: {p.hsnCode}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditProduct(p)}
+                            className="h-7 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Set Selling Price &amp; Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteProduct(p)}
+                            className="h-7 px-2 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 text-[11px] font-semibold ml-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 5B: QUICK INLINE STOCK MANAGEMENT ==================== */}
+        {activeTab === 'stock' && (
+          <div className="bg-white text-neutral-900 rounded-2xl p-4 sm:p-5 shadow-xl">
+            <QuickStockManagementTab
+              isSuperAdmin={true}
+              products={products}
+              vendors={vendors}
+              onUpdateStockInline={async (params) => {
+                if (onUpdateStockInline) {
+                  await onUpdateStockInline(params);
+                } else {
+                  await onUpdateProduct(params.productId, {
+                    stock: params.newStock,
+                    inStock: params.newStock > 0,
+                  });
+                }
+              }}
+              onShowToast={onShowToast}
+            />
+          </div>
+        )}
+
+        {/* ==================== TAB 5C: PRODUCT ANALYTICS DASHBOARD ==================== */}
+        {activeTab === 'analytics' && (
+          <div className="bg-white text-neutral-900 rounded-2xl p-4 sm:p-5 shadow-xl">
+            <ProductAnalyticsTab
+              isSuperAdmin={true}
+              products={products}
+              orders={orders}
+              vendors={vendors}
+            />
+          </div>
+        )}
+
+        {/* ==================== TAB 6: LOGISTICS PARTNER SETUP & LIVE TRACKING ==================== */}
+        {activeTab === 'logistics' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Logistics Partner Configuration Card */}
+            <form
+              onSubmit={handleSaveLogisticsSetup}
+              className="lg:col-span-5 bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4 h-fit"
+            >
+              <div>
+                <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <Truck className="w-5 h-5 text-[#E85D1A]" />
+                  <span>Logistics Partner Setup</span>
+                </h2>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Configure your B2B courier partner and delivery charge rate
+                  used for Partial COD (Advance = 2 × Delivery Charge).
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Active Logistics / Courier Partner
+                </label>
+                <select
+                  value={logPartnerName}
+                  onChange={(e) =>
+                    setLogPartnerName(
+                      e.target.value as typeof logPartnerName
+                    )
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                >
+                  <option value="Delhivery B2B Surface">
+                    Delhivery B2B Surface
+                  </option>
+                  <option value="Shiprocket B2B Cargo">
+                    Shiprocket B2B Cargo
+                  </option>
+                  <option value="BlueDart Express">BlueDart Express</option>
+                  <option value="Local Tempo Fleet">
+                    Local Delivery Fleet
+                  </option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Base Delivery / Vendor (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    value={logBaseDelivery}
+                    onChange={(e) => setLogBaseDelivery(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Per-Kg Rate (₹/kg)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={logPerKgRate}
+                    onChange={(e) => setLogPerKgRate(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Courier Account Token / Merchant ID
+                </label>
+                <input
+                  type="text"
+                  value={logServiceToken}
+                  onChange={(e) => setLogServiceToken(e.target.value)}
+                  placeholder="Enter courier partner token"
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Live Tracking Callback URL
+                </label>
+                <input
+                  type="url"
+                  value={logCallbackUrl}
+                  onChange={(e) => setLogCallbackUrl(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Central Hub Name
+                  </label>
+                  <input
+                    type="text"
+                    value={logWarehouseName}
+                    onChange={(e) => setLogWarehouseName(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Hub Pickup Pincode
+                  </label>
+                  <input
+                    type="text"
+                    value={logWarehousePincode}
+                    onChange={(e) => setLogWarehousePincode(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full h-11 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-white text-xs font-extrabold shadow-lg shadow-orange-600/20"
+              >
+                Save Logistics Partner Setup
+              </button>
+            </form>
+
+            {/* Live Sub-Order Dispatch & Tracking Board */}
+            <div className="lg:col-span-7 bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-white">
+                    Live Sub-Order Dispatch &amp; Tracking Timeline
+                  </h3>
+                  <p className="text-xs text-neutral-400">
+                    Real-time 6-step tracking across all vendor sub-orders
+                  </p>
+                </div>
+                <span className="text-xs font-bold text-emerald-400">
+                  {logPartnerName}
+                </span>
+              </div>
+
+              {allSubOrders.length === 0 ? (
+                <div className="py-12 text-center text-xs text-neutral-500">
+                  No active sub-orders to track yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {allSubOrders.map(({ masterOrder, subOrder }) => (
+                    <div
+                      key={subOrder.subOrderId}
+                      className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-mono font-black text-amber-400">
+                            {subOrder.subOrderId}
+                          </span>
+                          <span className="text-xs font-bold text-white ml-2">
+                            [{subOrder.vendorCode}] {subOrder.vendorName} →{' '}
+                            {masterOrder.customerName}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {onUpdateSubOrderStatus && (
+                            <select
+                              value={subOrder.status}
+                              onChange={async (e) => {
+                                const next = e.target.value as SubOrderStatus;
+                                await onUpdateSubOrderStatus(
+                                  masterOrder.id,
+                                  subOrder.subOrderId,
+                                  next
+                                );
+                                onShowToast(
+                                  `${subOrder.subOrderId} status updated to ${next}`,
+                                  'success'
+                                );
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-neutral-900 border border-neutral-700 text-[11px] font-bold text-white"
+                            >
+                              <option value="New Order">New Order</option>
+                              <option value="Pending Video Approval">
+                                Pending Video Approval
+                              </option>
+                              <option value="Video Rejected">
+                                Video Rejected
+                              </option>
+                              <option value="Ready for Dispatch">
+                                Ready for Dispatch
+                              </option>
+                              <option value="In Transit">In Transit</option>
+                              <option value="Delivered">Delivered</option>
+                            </select>
+                          )}
+                        </div>
+                      </div>
+
+                      <OrderTrackingTimeline
+                        status={subOrder.status}
+                        awbCode={subOrder.awbCode}
+                        logisticsPartner={subOrder.logisticsPartner}
+                        rejectionNote={subOrder.videoRejectionNote}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 7: WHATSAPP ALERT SETUP, GST, VIDEO RETENTION & 3-COLOR THEME MANAGER ==================== */}
+        {activeTab === 'settings' && (
+          <form
+            onSubmit={handleSaveGlobalSettingsAndTheme}
+            className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+          >
+            {/* Left Column: WhatsApp Alert Setup, GST & Packing Video Retention */}
+            <div className="space-y-6">
+              {/* WhatsApp Alert Setup */}
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+                <div>
+                  <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                    <WhatsAppIcon className="w-5 h-5 text-[#25D366]" />
+                    <span>WhatsApp Alert Setup</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Configure Super Admin WhatsApp number and automated alert
+                    routing when new Master &amp; Vendor Sub-Orders are placed.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Super Admin WhatsApp Number (with 91)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={waAdminNumber}
+                    onChange={(e) => setWaAdminNumber(e.target.value)}
+                    placeholder={appConfig.brand.defaultWhatsapp}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    WhatsApp Alert Automation Endpoint URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={waEndpointUrl}
+                    onChange={(e) => setWaEndpointUrl(e.target.value)}
+                    placeholder="https://alerts.property.com/order-notify"
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+
+                <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-950 border border-neutral-800 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-white">
+                      Automatic Sub-Order WhatsApp Alerts
+                    </p>
+                    <p className="text-[11px] text-neutral-400">
+                      Notify vendor &amp; Super Admin when an order is split
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={waAutoAlerts}
+                    onChange={(e) => setWaAutoAlerts(e.target.checked)}
+                    className="w-4 h-4 accent-[#E85D1A]"
+                  />
+                </label>
+              </div>
+
+              {/* Optional GST Manager (Disabled by Default) */}
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                      <span>Optional GST Tax Settings</span>
+                    </h2>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Disabled (OFF) by default. When turned ON, GST is
+                      calculated on checkout and displayed on B2B invoices.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={gstEnabledSetting}
+                    onClick={() => setGstEnabledSetting((v) => !v)}
+                    className={`w-12 h-6 rounded-full transition-colors p-0.5 ${
+                      gstEnabledSetting ? 'bg-[#E85D1A]' : 'bg-neutral-700'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                        gstEnabledSetting ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                      Store GSTIN Number
+                    </label>
+                    <input
+                      type="text"
+                      value={gstinSetting}
+                      onChange={(e) => setGstinSetting(e.target.value)}
+                      placeholder="07AABCP2026P1Z5"
+                      className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                      Default GST Percentage (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={28}
+                      value={gstPercentSetting}
+                      onChange={(e) => setGstPercentSetting(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Packing Video Retention & Auto-Cleanup Manager */}
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+                <div>
+                  <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                    <FileVideo className="w-5 h-5 text-amber-400" />
+                    <span>Packing Video Retention &amp; Auto-Delete</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Delivered order packing videos older than the retention
+                    period are automatically cleaned unless held for a claim or
+                    dispute.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                      Auto-Delete Packing Videos After (Days)
+                    </label>
+                    <select
+                      value={videoRetentionDays}
+                      onChange={(e) => setVideoRetentionDays(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-bold text-white"
+                    >
+                      <option value="7">7 Days After Delivery</option>
+                      <option value="10">10 Days After Delivery</option>
+                      <option value="15">15 Days After Delivery (Recommended)</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isCleaningVideos}
+                    onClick={handleManualCleanExpiredVideos}
+                    className="h-10 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 disabled:opacity-60 text-amber-400 text-xs font-extrabold flex items-center justify-center gap-1.5 border border-neutral-700"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        isCleaningVideos ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {isCleaningVideos
+                        ? 'Cleaning Expired Videos...'
+                        : 'Clean Expired Videos Now'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              {/* 3-Mode Vendor Dispatch & Privacy System */}
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+                <div>
+                  <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-violet-400" />
+                    <span>Vendor Dispatch &amp; Buyer Privacy Mode</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Control what buyer details vendors can see on orders and
+                    dispatch slips. Can be overridden per vendor in the Vendors
+                    tab.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                    Default Vendor Dispatch &amp; Privacy Mode
+                  </label>
+                  <select
+                    value={sDefaultDispatchMode}
+                    onChange={(e) =>
+                      setSDefaultDispatchMode(
+                        e.target.value as VendorDispatchMode
+                      )
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-bold text-white"
+                  >
+                    {DISPATCH_MODE_LIST.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.fullLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-neutral-400 mt-1.5 leading-relaxed">
+                    {DISPATCH_MODE_META[sDefaultDispatchMode].description}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {DISPATCH_MODE_LIST.map((m) => {
+                    const selected = sDefaultDispatchMode === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => setSDefaultDispatchMode(m.value)}
+                        className={`p-2.5 rounded-xl border text-left transition ${
+                          selected
+                            ? 'bg-neutral-800 border-[#E85D1A] text-white'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                        }`}
+                      >
+                        <p className="text-[11px] font-extrabold leading-tight">
+                          {m.shortLabel}
+                        </p>
+                        <p className="text-[10px] text-neutral-400 mt-1 leading-snug">
+                          {m.slipTitle}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Live 3-Color Theme & Branding Manager */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4 h-fit">
+              <div>
+                <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <Palette className="w-5 h-5 text-[#E85D1A]" />
+                  <span>Platform Identity, Contact &amp; 3-Color Theme</span>
+                </h2>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Platform Address &amp; Support Phone appear on Customer Bills,
+                  Return-To Shipping Labels, and masked vendor contacts.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Platform / Store Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={sStoreName}
+                    onChange={(e) => setSStoreName(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Platform Support Phone
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={sSupportPhone}
+                    onChange={(e) => setSSupportPhone(e.target.value)}
+                    placeholder={appConfig.brand.defaultPhone}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Platform Address (Hub &amp; Invoices)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={sLocation}
+                    onChange={(e) => setSLocation(e.target.value)}
+                    placeholder={appConfig.brand.defaultAddress}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Platform Official Email (PDF Invoices)
+                  </label>
+                  <input
+                    type="email"
+                    value={sPlatformEmail}
+                    onChange={(e) => setSPlatformEmail(e.target.value)}
+                    placeholder={appConfig.brand.defaultEmail}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Super Admin Password
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={sAdminPassword}
+                    onChange={(e) => setSAdminPassword(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Brand Logo Upload & URL */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 space-y-2">
+                <label className="block text-xs font-semibold text-neutral-300">
+                  Brand Logo — Shown on All 4 PDFs (Upload Image or Paste URL)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={sLogoUrl}
+                    onChange={(e) => setSLogoUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 h-9 px-3 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-white"
+                  />
+                  <label
+                    className={`h-9 px-3 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                      isUploadingLogo ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <ImagePlus className="w-3.5 h-3.5 text-[#E85D1A]" />
+                    <span>
+                      {isUploadingLogo ? 'Uploading...' : 'Upload Logo'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={isUploadingLogo}
+                      onChange={handleBrandLogoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Dynamic Courier Partners Manager (`courier_partners`) */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                      <Truck className="w-4 h-4 text-sky-400" />
+                      <span>Dynamic Courier Partners &amp; Logos (AWB &amp; Pickup Challan)</span>
+                    </h4>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Add courier partners (Delhivery, Shiprocket, Blue Dart, DTDC, Xpressbees, etc.) with optional logos. Assigned partner logo automatically prints on AWB Labels &amp; Pickup Challans.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Add / Edit Courier Partner Row */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <input
+                    type="text"
+                    value={cpName}
+                    onChange={(e) => setCpName(e.target.value)}
+                    placeholder="Courier Name (e.g. Blue Dart)"
+                    className="sm:col-span-3 h-9 px-3 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={cpCode}
+                    onChange={(e) => setCpCode(e.target.value.toUpperCase())}
+                    placeholder="Code (e.g. BLUEDART)"
+                    className="sm:col-span-2 h-9 px-3 rounded-lg bg-neutral-900 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                  <input
+                    type="url"
+                    value={cpLogoUrl}
+                    onChange={(e) => setCpLogoUrl(e.target.value)}
+                    placeholder="Logo URL (optional)"
+                    className="sm:col-span-4 h-9 px-3 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-white"
+                  />
+                  <div className="sm:col-span-3 flex items-center gap-1.5">
+                    <label
+                      className={`h-9 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+                        cpUploading ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <ImagePlus className="w-3.5 h-3.5 text-sky-400" />
+                      <span>{cpUploading ? '...' : 'Logo'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={cpUploading}
+                        onChange={handleCourierLogoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={cpSaving}
+                      onClick={handleSaveCourierPartnerForm}
+                      className="flex-1 h-9 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                    >
+                      {cpSaving ? 'Saving...' : cpEditId ? 'Update' : 'Add Partner'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Configured Courier Partners List */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {courierPartners.map((cp) => (
+                    <div
+                      key={cp.id}
+                      className="flex items-center justify-between gap-2 bg-neutral-900 border border-neutral-800 rounded-lg px-2.5 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {cp.logoUrl ? (
+                          <img
+                            src={cp.logoUrl}
+                            alt={cp.name}
+                            className="h-7 w-14 object-contain rounded bg-white p-0.5 shrink-0"
+                          />
+                        ) : (
+                          <span className="h-7 px-2 rounded bg-neutral-800 border border-neutral-700 text-[10px] font-mono font-extrabold text-sky-300 inline-flex items-center shrink-0">
+                            {cp.code}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-white truncate">
+                            {cp.name}
+                          </p>
+                          <p className="text-[10px] font-mono text-neutral-500 truncate">
+                            {cp.code} · {cp.logoUrl ? 'Logo Set' : 'Text Badge'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCpEditId(cp.id);
+                            setCpName(cp.name);
+                            setCpCode(cp.code);
+                            setCpLogoUrl(cp.logoUrl);
+                          }}
+                          className="h-6 px-2 rounded bg-neutral-800 hover:bg-neutral-700 text-[10px] font-bold text-neutral-200 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        {onDeleteCourierPartner && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onDeleteCourierPartner(cp.id);
+                              onShowToast(`Removed ${cp.name}`, 'info');
+                            }}
+                            className="h-6 px-1.5 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 text-[10px] font-bold cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3-Color Pickers */}
+              <div className="grid grid-cols-3 gap-3 pt-1">
+                <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block text-[11px] font-bold text-neutral-300">
+                    1. Primary Brand
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={sPrimaryColor}
+                      onChange={(e) => setSPrimaryColor(e.target.value)}
+                      className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
+                    />
+                    <span className="text-xs font-mono text-white">
+                      {sPrimaryColor}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block text-[11px] font-bold text-neutral-300">
+                    2. Secondary Dark
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={sSecondaryColor}
+                      onChange={(e) => setSSecondaryColor(e.target.value)}
+                      className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
+                    />
+                    <span className="text-xs font-mono text-white">
+                      {sSecondaryColor}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3 space-y-1.5">
+                  <label className="block text-[11px] font-bold text-neutral-300">
+                    3. Accent Highlight
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={sAccentColor}
+                      onChange={(e) => setSAccentColor(e.target.value)}
+                      className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
+                    />
+                    <span className="text-xs font-mono text-white">
+                      {sAccentColor}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Preview Swatch Bar */}
+              <div className="p-3 rounded-xl border border-neutral-800 bg-neutral-950 flex items-center justify-between">
+                <span className="text-xs font-bold text-neutral-300">
+                  Live 3-Color Palette Preview
+                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="px-3 py-1 rounded-lg text-xs font-extrabold text-white"
+                    style={{ backgroundColor: sPrimaryColor }}
+                  >
+                    Primary
+                  </span>
+                  <span
+                    className="px-3 py-1 rounded-lg text-xs font-extrabold text-white border border-neutral-700"
+                    style={{ backgroundColor: sSecondaryColor }}
+                  >
+                    Secondary
+                  </span>
+                  <span
+                    className="px-3 py-1 rounded-lg text-xs font-extrabold text-slate-950"
+                    style={{ backgroundColor: sAccentColor }}
+                  >
+                    Accent
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full h-11 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-white text-sm font-extrabold shadow-lg shadow-orange-600/20"
+              >
+                Save WhatsApp, GST, Retention &amp; Theme Settings
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* ==================== TAB: NOTIFICATIONS / MANUAL BROADCAST ==================== */}
+        {activeTab === 'notifications' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Column: Broadcast Composer */}
+            <form
+              onSubmit={handleSendBroadcast}
+              className="lg:col-span-7 bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                    <Megaphone className="w-5 h-5 text-[#E85D1A]" />
+                    <span>Send Broadcast Notification</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Send instant announcements, festive deals, or order updates
+                    to all subscribers, customers, vendors, or a specific user.
+                  </p>
+                </div>
+                {pushPerm === 'default' && (
+                  <button
+                    type="button"
+                    onClick={handleEnableAdminAlerts}
+                    className="h-8 px-3 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-[#FF8A3D] text-[11px] font-bold flex items-center gap-1.5 shrink-0"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>Enable Alerts</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Audience Selector */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-neutral-300">
+                  Target Audience
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'all', label: 'All Users' },
+                      { id: 'customers', label: 'All Customers' },
+                      { id: 'vendors', label: 'All Vendors' },
+                      { id: 'specific_vendor', label: 'Specific Vendor' },
+                      { id: 'specific_customer', label: 'Specific Customer' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = bcAudience === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setBcAudience(opt.id);
+                          setBroadcastFeedback(null);
+                          if (
+                            opt.id === 'specific_vendor' &&
+                            !bcVendorCode &&
+                            vendors.length > 0
+                          ) {
+                            setBcVendorCode(vendors[0].vendorCode);
+                          }
+                        }}
+                        className={`px-3 py-2.5 rounded-xl text-xs font-bold border text-left transition ${
+                          active
+                            ? 'bg-[#E85D1A]/15 border-[#E85D1A] text-white'
+                            : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white hover:border-neutral-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Conditional Specific Vendor Picker */}
+              {bcAudience === 'specific_vendor' && (
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Select Vendor
+                  </label>
+                  {vendors.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-neutral-400">
+                      No vendors added yet. Create a vendor account first to
+                      target them directly.
+                    </div>
+                  ) : (
+                    <select
+                      value={bcVendorCode || vendors[0]?.vendorCode || ''}
+                      onChange={(e) => setBcVendorCode(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-bold text-white"
+                    >
+                      {vendors.map((v) => (
+                        <option key={v.id} value={v.vendorCode}>
+                          [{v.vendorCode}] {v.shopName} ({v.ownerName})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+
+              {/* Conditional Specific Customer Phone Input */}
+              {bcAudience === 'specific_customer' && (
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Customer Mobile Number (10 Digits)
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    value={bcCustomerPhone}
+                    onChange={(e) => setBcCustomerPhone(e.target.value)}
+                    placeholder="e.g. 9811223344"
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A]"
+                  />
+                </div>
+              )}
+
+              {/* Title Input */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Notification Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={bcTitle}
+                  onChange={(e) => setBcTitle(e.target.value)}
+                  placeholder="e.g. Weekend Wholesale Offer — Flat 10% Off Fasteners"
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A]"
+                />
+              </div>
+
+              {/* Message Body */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Message Body *
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  maxLength={500}
+                  value={bcMessage}
+                  onChange={(e) => setBcMessage(e.target.value)}
+                  placeholder="Write your alert message here..."
+                  className="w-full p-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E85D1A] resize-none"
+                />
+              </div>
+
+              {/* Optional Destination Page */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Destination Page (When Tapped)
+                </label>
+                <select
+                  value={bcUrl}
+                  onChange={(e) =>
+                    setBcUrl(e.target.value as '/' | '/vendor' | '/admin')
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-semibold text-white"
+                >
+                  <option value="/">Storefront Home (/)</option>
+                  <option value="/vendor">Vendor Portal (/vendor)</option>
+                  <option value="/admin">Super Admin Panel (/admin)</option>
+                </select>
+              </div>
+
+              {broadcastFeedback && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold flex items-start gap-2 border ${
+                    broadcastFeedback.type === 'success'
+                      ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
+                      : 'bg-rose-950/60 border-rose-800 text-rose-300'
+                  }`}
+                >
+                  {broadcastFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{broadcastFeedback.text}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={
+                  isSendingBroadcast ||
+                  (bcAudience === 'specific_vendor' && vendors.length === 0)
+                }
+                className="w-full h-11 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] disabled:opacity-60 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-orange-600/20 transition"
+              >
+                {isSendingBroadcast ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Sending Broadcast...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" />
+                    <span>Send Broadcast</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Right Column: Recently Sent Broadcasts (Session Log) & Automated Alerts Overview */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-[#E85D1A]" />
+                    <span>Recently Sent Broadcasts</span>
+                  </h3>
+                  <span className="text-[11px] font-bold text-neutral-400">
+                    {recentBroadcasts.length} sent
+                  </span>
+                </div>
+
+                {recentBroadcasts.length === 0 ? (
+                  <div className="py-8 text-center bg-neutral-950 border border-neutral-800/80 rounded-xl px-4">
+                    <Megaphone className="w-7 h-7 text-neutral-600 mx-auto mb-2" />
+                    <p className="text-xs font-semibold text-neutral-300">
+                      No broadcasts sent in this session yet
+                    </p>
+                    <p className="text-[11px] text-neutral-500 mt-1">
+                      Notifications you send from the form will appear here with
+                      delivery counts.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                    {recentBroadcasts.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-orange-500/15 text-[#FF8A3D]">
+                            {item.audienceLabel}
+                          </span>
+                          <span className="text-[10.5px] text-neutral-500">
+                            {item.sentAt}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-white">
+                          {item.title}
+                        </p>
+                        <p className="text-[11.5px] text-neutral-400 leading-relaxed">
+                          {item.message}
+                        </p>
+                        <div className="flex items-center justify-between pt-1 text-[10.5px] text-neutral-500">
+                          <span>Opens: {item.url}</span>
+                          {typeof item.recipients === 'number' && (
+                            <span className="text-emerald-400 font-semibold">
+                              {item.recipients} reached
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-2">
+                <h4 className="text-xs font-extrabold text-white">
+                  Active Automated Order Alerts
+                </h4>
+                <ul className="space-y-1.5 text-[11.5px] text-neutral-400">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>New B2B Order → Alerts Super Admin &amp; Split Vendors</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Packing Video Uploaded → Alerts Super Admin Queue</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Video Approved / Rejected → Alerts Vendor Instantly</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Dispatched / In Transit / Delivered → Alerts Customer</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB: MESSAGES / CHATS (SUPER ADMIN <-> BUYERS & AGENTS) ==================== */}
+        {activeTab === 'messages' && (
+          <div className="h-[660px] rounded-2xl border border-neutral-800 overflow-hidden shadow-2xl bg-neutral-950">
+            <RealtimeChatPanel
+              darkMode
+              currentUser={SUPER_ADMIN_CHAT_IDENTITY}
+              quickContacts={vendors.map((v) => ({
+                userId: v.id || v.vendorCode,
+                userName: v.shopName,
+                role: 'agent' as const,
+                subtitle: `[${v.vendorCode}] ${v.city || 'Agent'}`,
+              }))}
+              onStartCall={async ({ callType, otherUser, property, chatId }) => {
+                const signal = await initiateCallSignal({
+                  caller: SUPER_ADMIN_CHAT_IDENTITY,
+                  receiver: otherUser,
+                  callType,
+                  property,
+                  chatId,
+                });
+                setActiveCallSession({
+                  callId: signal.callId,
+                  roomId: signal.roomId,
+                  callType,
+                  currentUserId: SUPER_ADMIN_CHAT_IDENTITY.userId,
+                  currentUserName: SUPER_ADMIN_CHAT_IDENTITY.userName,
+                  otherUserId: otherUser.userId,
+                  otherUserName: otherUser.userName,
+                  propertyId: property?.propertyId,
+                  propertyTitle: property?.propertyTitle,
+                  chatId: signal.chatId,
+                  isCaller: true,
+                });
+              }}
+            />
+          </div>
+        )}
+      </main>
+
+      {/* Global Real-Time Incoming Call Popup & Active ZegoCloud Call Overlay for Super Admin */}
+      <IncomingCallPopup
+        incomingCall={incomingCall}
+        onAccept={async (sig) => {
+          await updateIncomingCallStatus({
+            receiverId: SUPER_ADMIN_CHAT_IDENTITY.userId,
+            status: 'accepted',
+            signal: sig,
+          });
+          setIncomingCall(null);
+          setActiveCallSession({
+            callId: sig.callId,
+            roomId: sig.roomId,
+            callType: sig.callType,
+            currentUserId: SUPER_ADMIN_CHAT_IDENTITY.userId,
+            currentUserName: SUPER_ADMIN_CHAT_IDENTITY.userName,
+            otherUserId: sig.callerId,
+            otherUserName: sig.callerName,
+            propertyId: sig.propertyId,
+            propertyTitle: sig.propertyTitle,
+            chatId: sig.chatId,
+            isCaller: false,
+          });
+        }}
+        onDecline={async (sig) => {
+          await updateIncomingCallStatus({
+            receiverId: SUPER_ADMIN_CHAT_IDENTITY.userId,
+            status: 'rejected',
+            signal: sig,
+          });
+          setIncomingCall(null);
+        }}
+      />
+
+      <ZegoCallOverlay
+        session={activeCallSession}
+        onEndCall={async (sess) => {
+          setActiveCallSession(null);
+          const targetReceiverId = sess.isCaller
+            ? sess.otherUserId
+            : sess.currentUserId;
+          await updateIncomingCallStatus({
+            receiverId: targetReceiverId,
+            status: 'ended',
+            signal: {
+              callId: sess.callId,
+              roomId: sess.roomId,
+              callType: sess.callType,
+              callerId: sess.isCaller ? sess.currentUserId : sess.otherUserId,
+              callerName: sess.isCaller
+                ? sess.currentUserName
+                : sess.otherUserName,
+              receiverId: targetReceiverId,
+              receiverName: sess.isCaller
+                ? sess.otherUserName
+                : sess.currentUserName,
+              chatId: sess.chatId,
+              propertyId: sess.propertyId,
+              propertyTitle: sess.propertyTitle,
+              status: 'ended',
+              timestamp: Date.now(),
+            },
+          });
+        }}
+      />
+
+      {/* ==================== CREATE / EDIT VENDOR MODAL ==================== */}
+      {vendorModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-mono text-xs font-black">
+                  {vCode}
+                </span>
+                <h2 className="text-base font-bold text-white">
+                  {editingVendor ? 'Edit Vendor Account' : 'Create New Vendor'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVendorModalOpen(false)}
+                className="w-8 h-8 rounded-lg bg-neutral-800 text-neutral-400 hover:text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveVendorForm} className="space-y-3">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Vendor Code *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={vCode}
+                    onChange={(e) => setVCode(e.target.value.toUpperCase())}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono font-bold text-amber-400"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Shop / Business Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={vShopName}
+                    onChange={(e) => setVShopName(e.target.value)}
+                    placeholder="e.g. Sharma Hardware & Tools"
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Owner Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={vOwnerName}
+                    onChange={(e) => setVOwnerName(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Phone / WhatsApp *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={vWhatsapp}
+                    onChange={(e) => {
+                      setVWhatsapp(e.target.value);
+                      setVPhone(e.target.value);
+                    }}
+                    placeholder="919811223344"
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Pickup Address / City
+                  </label>
+                  <input
+                    type="text"
+                    value={vCity}
+                    onChange={(e) => setVCity(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Pickup PIN
+                  </label>
+                  <input
+                    type="text"
+                    value={vPincode}
+                    onChange={(e) => setVPincode(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Commission Rate (%)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={80}
+                      step="0.1"
+                      value={vCommission}
+                      onChange={(e) => setVCommission(e.target.value)}
+                      placeholder={`Default (${settings.defaultCommissionPercent ?? 10}%)`}
+                      className="w-full h-10 pl-3 pr-8 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-bold text-amber-400"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-neutral-500">
+                      %
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-neutral-500 mt-1">
+                    Supports decimals (e.g. 5.5). Leave blank to inherit
+                    Category / Global %.
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Vendor GSTIN (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={vGstin}
+                    onChange={(e) => setVGstin(e.target.value.toUpperCase())}
+                    placeholder="09AABCU9603R1ZM"
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Dispatch &amp; Privacy Mode
+                  </label>
+                  <select
+                    value={vDispatchMode}
+                    onChange={(e) =>
+                      setVDispatchMode(
+                        e.target.value as '' | VendorDispatchMode
+                      )
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-semibold text-white"
+                  >
+                    <option value="">
+                      Use Global Default (
+                      {
+                        DISPATCH_MODE_META[
+                          settings.defaultDispatchMode || 'hub_pickup'
+                        ].shortLabel
+                      }
+                      )
+                    </option>
+                    <option value="hub_pickup">
+                      Mode 1: Hub Pickup (Full Privacy)
+                    </option>
+                    <option value="courier_label">
+                      Mode 2: Courier Label Mode
+                    </option>
+                    <option value="self_transport">
+                      Mode 3: Self-Transport (Hide Phone Only)
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-neutral-300">
+                      Vendor Password *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setVPassword(generateStrongPassword())}
+                      className="text-[11px] font-bold text-[#E85D1A] hover:underline"
+                    >
+                      Auto-Generate
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={vPassword}
+                    onChange={(e) => setVPassword(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVendorModalOpen(false)}
+                  className="h-10 px-4 rounded-xl bg-neutral-800 text-xs font-semibold text-neutral-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-10 px-5 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] text-xs font-bold text-white"
+                >
+                  {editingVendor ? 'Update Vendor' : 'Save Vendor'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== RESET VENDOR PASSWORD MODAL ==================== */}
+      {resetPwVendor && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-bold text-white">
+              Reset Password · [{resetPwVendor.vendorCode}]{' '}
+              {resetPwVendor.shopName}
+            </h3>
+            <input
+              type="text"
+              value={newResetPw}
+              onChange={(e) => setNewResetPw(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-mono text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetPwVendor(null)}
+                className="h-9 px-3.5 rounded-lg bg-neutral-800 text-xs font-semibold text-neutral-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!newResetPw.trim()) return;
+                  await onUpdateVendor(resetPwVendor.id, {
+                    password: newResetPw.trim(),
+                  });
+                  onShowToast(
+                    `Password updated for [${resetPwVendor.vendorCode}]`,
+                    'success'
+                  );
+                  setResetPwVendor(null);
+                }}
+                className="h-9 px-4 rounded-lg bg-[#E85D1A] text-white text-xs font-bold"
+              >
+                Save Password
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CONFIRM DELETE VENDOR MODAL ==================== */}
+      {confirmDeleteVendor && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-bold text-white">
+              Delete Vendor Account?
+            </h3>
+            <p className="text-xs text-neutral-400">
+              Remove{' '}
+              <strong className="text-white">
+                [{confirmDeleteVendor.vendorCode}] {confirmDeleteVendor.shopName}
+              </strong>
+              ?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteVendor(null)}
+                className="h-9 px-3.5 rounded-lg bg-neutral-800 text-xs font-semibold text-neutral-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onDeleteVendor(confirmDeleteVendor.id);
+                  onShowToast(
+                    `Deleted ${confirmDeleteVendor.shopName}`,
+                    'info'
+                  );
+                  setConfirmDeleteVendor(null);
+                }}
+                className="h-9 px-4 rounded-lg bg-rose-600 text-white text-xs font-bold"
+              >
+                Delete Vendor
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ADD / EDIT PRODUCT MODAL (SUPER ADMIN) ==================== */}
+      {productModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-neutral-900 border border-neutral-800 rounded-2xl max-h-[92dvh] flex flex-col shadow-2xl">
+            <div className="px-5 py-4 border-b border-neutral-800 flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">
+                {editingProduct
+                  ? 'Edit Product & Dynamic Variants'
+                  : 'Add New B2B Product'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setProductModalOpen(false)}
+                className="w-8 h-8 rounded-lg bg-neutral-800 text-neutral-400 hover:text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveProductForm}
+              className="flex-1 overflow-y-auto p-5 space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Assign Vendor
+                  </label>
+                  <select
+                    value={pVendorId}
+                    onChange={(e) => setPVendorId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  >
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        [{v.vendorCode}] {v.shopName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Product Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={pTitle}
+                    onChange={(e) => setPTitle(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={pCategory}
+                    onChange={(e) => setPCategory(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Listing Type
+                  </label>
+                  <select
+                    value={pListingType}
+                    onChange={(e) =>
+                      setPListingType(e.target.value as PropertyListingType)
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs font-bold text-white"
+                  >
+                    <option value="Buy">Buy</option>
+                    <option value="Rent">Rent</option>
+                    <option value="Commercial">Commercial</option>
+                    <option value="Plot">Plot</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Architectural Style Icon
+                  </label>
+                  <select
+                    value={pArtworkKey}
+                    onChange={(e) =>
+                      setPArtworkKey(e.target.value as ArtworkKey)
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                  >
+                    {ARTWORK_OPTIONS.map((a) => (
+                      <option key={a.key} value={a.key}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Property Domain Attributes */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 space-y-3">
+                <span className="block text-xs font-bold text-white">
+                  Property Specifications (Location, Area Sq.ft, BHK, Bathrooms, Furnishing &amp; Amenities)
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Location / City *
+                    </label>
+                    <input
+                      type="text"
+                      value={pPropertyLocation}
+                      onChange={(e) => setPPropertyLocation(e.target.value)}
+                      placeholder="e.g. Sector 62, Noida / South Delhi"
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Area (Sq.ft)
+                    </label>
+                    <input
+                      type="number"
+                      min={50}
+                      value={pAreaSqft}
+                      onChange={(e) => setPAreaSqft(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs font-bold text-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      BHK / Rooms
+                    </label>
+                    <input
+                      type="text"
+                      value={pBhkRooms}
+                      onChange={(e) => setPBhkRooms(e.target.value)}
+                      placeholder="3 BHK"
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs font-bold text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Bathrooms
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={pBathrooms}
+                      onChange={(e) => setPBathrooms(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs font-bold text-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Furnishing Status
+                    </label>
+                    <select
+                      value={pFurnishingStatus}
+                      onChange={(e) =>
+                        setPFurnishingStatus(
+                          e.target.value as PropertyFurnishingStatus
+                        )
+                      }
+                      className="w-full h-8 px-2 rounded bg-neutral-900 border border-neutral-800 text-xs text-white"
+                    >
+                      <option value="Fully Furnished">Fully Furnished</option>
+                      <option value="Semi-Furnished">Semi-Furnished</option>
+                      <option value="Unfurnished">Unfurnished</option>
+                      <option value="Warm Shell">Warm Shell</option>
+                      <option value="Ready Plot">Ready Plot</option>
+                    </select>
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Amenities (Comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={pAmenitiesText}
+                      onChange={(e) => setPAmenitiesText(e.target.value)}
+                      placeholder="Covered Parking, 24×7 Security, Power Backup"
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs text-white"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Short Walkthrough Video URL (MP4 / Tour Link)
+                    </label>
+                    <input
+                      type="url"
+                      value={pShortVideoUrl}
+                      onChange={(e) => setPShortVideoUrl(e.target.value)}
+                      placeholder="https://.../property-tour.mp4"
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs text-white"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Google Maps Location Link
+                    </label>
+                    <input
+                      type="url"
+                      value={pMapUrl}
+                      onChange={(e) => setPMapUrl(e.target.value)}
+                      placeholder="https://maps.google.com/?q=..."
+                      className="w-full h-8 px-2.5 rounded bg-neutral-900 border border-neutral-800 text-xs text-white"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                      Listing Status (Active / Sold Out / Rented Out / Hidden)
+                    </label>
+                    <select
+                      value={pListingStatus}
+                      onChange={(e) =>
+                        setPListingStatus(
+                          e.target.value as PropertyListingStatus
+                        )
+                      }
+                      className="w-full h-8 px-2 rounded bg-neutral-900 border border-neutral-800 text-xs font-bold text-white"
+                    >
+                      <option value="active">Active (Visible on Storefront)</option>
+                      <option value="sold_out">Sold Out (Shows SOLD OUT Badge)</option>
+                      <option value="rented_out">Rented Out (Shows RENTED OUT Badge)</option>
+                      <option value="hidden">Hidden (Hidden from Public Search)</option>
+                    </select>
+                  </div>
+                  <div className="col-span-2 flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded px-2.5 py-1.5">
+                    <span className="text-[11px] font-semibold text-neutral-300">
+                      Show Owner Phone Publicly (`show_phone`)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={pShowPhone}
+                      onChange={(e) => setPShowPhone(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <MultiImageUploader
+                images={pImages}
+                onChange={setPImages}
+                maxImages={6}
+                variant="dark"
+                onNotify={onShowToast}
+              />
+
+              {/* Variants Editor with Dual Pricing (Vendor Base Price + Customer Selling Price & Admin Markup) */}
+              <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-white">
+                      Dual Pricing &amp; Dynamic Variants ({pVariants.length})
+                    </span>
+                    <p className="text-[11px] text-neutral-400">
+                      Vendors only see <strong className="text-neutral-200">Vendor Base Price</strong>. Customers only see <strong className="text-[#E85D1A]">Customer Selling Price</strong>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPVariants((prev) => {
+                        const baseRef = prev[0]?.vendorPrice ?? prev[0]?.price ?? 220;
+                        const sellRef = prev[0]?.sellingPrice ?? prev[0]?.price ?? 250;
+                        return [
+                          ...prev,
+                          {
+                            id: `var-${Date.now()}-${prev.length + 1}`,
+                            label: `Size ${prev.length + 1}`,
+                            unit: '1 Box',
+                            brand: IN_HOUSE_VENDOR_NAME,
+                            vendorPrice: baseRef,
+                            sellingPrice: sellRef,
+                            price: sellRef,
+                            mrp: Math.max(sellRef + 50, 300),
+                            stock: 40,
+                            sku: `HH-SKU-0${prev.length + 1}`,
+                          },
+                        ];
+                      })
+                    }
+                    className="h-7 px-2.5 rounded-lg bg-[#E85D1A] text-white text-[11px] font-bold flex items-center gap-1 self-start sm:self-auto"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Variant</span>
+                  </button>
+                </div>
+
+                {/* Quick Admin Markup % Helper */}
+                <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-neutral-300 font-semibold flex items-center gap-1.5">
+                    <Percent className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Quick Admin Markup Helper:</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      step="0.5"
+                      value={pMarkupPercent}
+                      onChange={(e) => setPMarkupPercent(e.target.value)}
+                      className="w-16 h-7 px-2 rounded-lg bg-neutral-950 border border-neutral-700 text-xs font-bold text-white text-center"
+                    />
+                    <span className="text-xs font-bold text-neutral-400">%</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pct = Math.max(0, Number(pMarkupPercent) || 0);
+                        setPVariants((prev) =>
+                          prev.map((v) => {
+                            const base = Math.max(
+                              1,
+                              Number(v.vendorPrice ?? v.price) || 100
+                            );
+                            const nextSell = Math.max(
+                              base,
+                              Math.round(base * (1 + pct / 100))
+                            );
+                            return {
+                              ...v,
+                              vendorPrice: base,
+                              sellingPrice: nextSell,
+                              price: nextSell,
+                              mrp: Math.max(v.mrp || nextSell, nextSell),
+                            };
+                          })
+                        );
+                        onShowToast(
+                          `Applied +${pct}% markup over Vendor Base Price across all variants!`,
+                          'info'
+                        );
+                      }}
+                      className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
+                    >
+                      Apply % Markup to All
+                    </button>
+                  </div>
+                </div>
+
+                {pVariants.map((v, idx) => {
+                  const vBase = Number(v.vendorPrice ?? v.price) || 0;
+                  const vSell = Number(v.sellingPrice ?? v.price) || 0;
+                  const marginRs = vSell - vBase;
+                  const marginPct =
+                    vBase > 0 ? Math.round((marginRs / vBase) * 100) : 0;
+
+                  return (
+                    <div
+                      key={v.id}
+                      className="bg-neutral-900 p-2.5 rounded-xl border border-neutral-800 space-y-2"
+                    >
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                        <div className="col-span-2 sm:col-span-2">
+                          <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                            Size / Variant Label
+                          </label>
+                          <input
+                            type="text"
+                            value={v.label}
+                            onChange={(e) =>
+                              setPVariants((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? {
+                                        ...x,
+                                        label: e.target.value,
+                                        unit: e.target.value,
+                                      }
+                                    : x
+                                )
+                              )
+                            }
+                            placeholder="Size / Label"
+                            className="w-full h-8 px-2 rounded bg-neutral-950 border border-neutral-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                            Brand
+                          </label>
+                          <input
+                            type="text"
+                            value={v.brand}
+                            onChange={(e) =>
+                              setPVariants((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, brand: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder="Brand"
+                            className="w-full h-8 px-2 rounded bg-neutral-950 border border-neutral-800 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-amber-400 mb-0.5">
+                            Vendor Base (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={v.vendorPrice ?? v.price}
+                            onChange={(e) => {
+                              const nextBase = Number(e.target.value);
+                              setPVariants((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? {
+                                        ...x,
+                                        vendorPrice: nextBase,
+                                      }
+                                    : x
+                                )
+                              );
+                            }}
+                            placeholder="Vendor Base"
+                            className="w-full h-8 px-2 rounded bg-neutral-950 border border-amber-700/60 text-xs font-bold text-amber-300"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-orange-400 mb-0.5">
+                            Selling Price (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={v.sellingPrice ?? v.price}
+                            onChange={(e) => {
+                              const nextSell = Number(e.target.value);
+                              setPVariants((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? {
+                                        ...x,
+                                        sellingPrice: nextSell,
+                                        price: nextSell,
+                                      }
+                                    : x
+                                )
+                              );
+                            }}
+                            placeholder="Selling Price"
+                            className="w-full h-8 px-2 rounded bg-neutral-950 border border-orange-600/70 text-xs font-bold text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 col-span-2 sm:col-span-1">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                              Stock
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={v.stock}
+                              onChange={(e) =>
+                                setPVariants((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, stock: Number(e.target.value) }
+                                      : x
+                                  )
+                                )
+                              }
+                              placeholder="Stock"
+                              className="w-full h-8 px-2 rounded bg-neutral-950 border border-neutral-800 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-neutral-400 mb-0.5">
+                              SKU
+                            </label>
+                            <input
+                              type="text"
+                              value={v.sku}
+                              onChange={(e) =>
+                                setPVariants((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, sku: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="SKU"
+                              className="w-full h-8 px-1.5 rounded bg-neutral-950 border border-neutral-800 text-[11px] font-mono text-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] pt-0.5">
+                        <span className="text-neutral-400">
+                          Admin Margin on Variant:{' '}
+                          <strong
+                            className={
+                              marginRs >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }
+                          >
+                            {marginRs >= 0
+                              ? `+₹${marginRs}`
+                              : `-₹${Math.abs(marginRs)}`}{' '}
+                            ({marginPct}%)
+                          </strong>
+                        </span>
+                        {pVariants.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPVariants((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="text-rose-400 hover:text-rose-300 font-semibold flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProductModalOpen(false)}
+                  className="h-10 px-4 rounded-xl bg-neutral-800 text-xs font-semibold text-neutral-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-10 px-5 rounded-xl bg-[#E85D1A] hover:bg-[#D45012] disabled:opacity-60 text-xs font-bold text-white"
+                >
+                  Save Product
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CONFIRM DELETE PRODUCT MODAL ==================== */}
+      {confirmDeleteProduct && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-bold text-white">Delete Product?</h3>
+            <p className="text-xs text-neutral-400">
+              Delete{' '}
+              <strong className="text-white">
+                {confirmDeleteProduct.name}
+              </strong>
+              ?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteProduct(null)}
+                className="h-9 px-3.5 rounded-lg bg-neutral-800 text-xs font-semibold text-neutral-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onDeleteProduct(confirmDeleteProduct.id);
+                  onShowToast('Product deleted', 'info');
+                  setConfirmDeleteProduct(null);
+                }}
+                className="h-9 px-4 rounded-lg bg-rose-600 text-white text-xs font-bold"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== COMBINED MASTER & VENDOR INVOICE MODAL ==================== */}
+      {selectedInvoiceOrder && (
+        <InvoiceReceiptModal
+          order={selectedInvoiceOrder}
+          settings={settings}
+          initialSubOrderId={selectedInvoiceSubOrderId}
+          onClose={() => {
+            setSelectedInvoiceOrder(null);
+            setSelectedInvoiceSubOrderId(undefined);
+          }}
+          onShowToast={onShowToast}
+        />
+      )}
+
+      {/* ==================== SHIPPING LABEL MODAL ==================== */}
+      {selectedShippingLabel && (
+        <ShippingLabelModal
+          subOrder={selectedShippingLabel.subOrder}
+          masterOrder={selectedShippingLabel.masterOrder}
+          settings={settings}
+          isSuperAdmin={true}
+          onClose={() => setSelectedShippingLabel(null)}
+        />
+      )}
+
+      {/* ==================== RTO REASON MODAL ==================== */}
+      {rtoPromptTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-neutral-900 border border-orange-700/60 rounded-2xl overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-neutral-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-orange-400" />
+                  <span>Mark {rtoPromptTarget.nextStatus}</span>
+                </h3>
+                <p className="text-[11px] text-neutral-400 mt-0.5">
+                  {rtoPromptTarget.kind === 'master'
+                    ? `Master Order ${rtoPromptTarget.orderId}`
+                    : `Sub-Order ${rtoPromptTarget.subOrderId}`}{' '}
+                  · Commission &amp; payout will automatically be set to ₹0.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRtoPromptTarget(null)}
+                className="w-8 h-8 rounded-lg bg-neutral-800 text-neutral-400 hover:text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmRtoStatus} className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  RTO Reason (Optional)
+                </label>
+                <select
+                  value={rtoReasonPreset}
+                  onChange={(e) => setRtoReasonPreset(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                >
+                  {RTO_REASON_PRESETS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                  Additional Note / Custom Reason
+                </label>
+                <input
+                  type="text"
+                  value={rtoCustomReason}
+                  onChange={(e) => setRtoCustomReason(e.target.value)}
+                  placeholder="Optional courier remarks or details..."
+                  className="w-full h-10 px-3 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-white"
+                />
+              </div>
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRtoPromptTarget(null)}
+                  className="h-9 px-4 rounded-xl bg-neutral-800 text-xs font-semibold text-neutral-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-extrabold text-white"
+                >
+                  Confirm {rtoPromptTarget.nextStatus}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
